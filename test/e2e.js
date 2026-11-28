@@ -204,7 +204,7 @@ function stop(child) {
     ok('多账号互相隔离，且能按 id 切换', () => {
       assert.strictEqual(statusB.json.account.id, accB);
       assert.strictEqual(list.json.accounts.length, 2);
-      assert.deepStrictEqual(list.json.accounts.map((a) => a.name).sort(), ['e2e-a', 'e2e-b']);
+      assert.deepStrictEqual(list.json.accounts.map((a) => a.id).sort(), [accA, accB].sort());
     });
     const delB = await hit(u('/api/accounts/' + accB), { method: 'DELETE', headers: { cookie } });
     const list2 = await hit(u('/api/accounts'), { headers: { cookie } });
