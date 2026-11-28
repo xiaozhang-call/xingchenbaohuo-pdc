@@ -33,7 +33,7 @@ node server.js       # 零依赖，直接用 Node >= 18.15；打开 http://127.0
 
 ```powershell
 # 1) 克隆仓库
-git clone https://github.com/xiaozhang-call/xingchenbaohuo-pdc.git
+git clone https://github.com/xiaozhang-call/xingchenbaohuo-pdc.git   # Gitee: gitee.com/han_ya_z/xingchenbaohuo-pdc
 cd xingchenbaohuo-pdc
 # 2) 启动
 cp .env.example .env   # 首次部署必改：填 TA_PANEL_USER / TA_PANEL_PASSWORD（面板登录保护，公网/隧道暴露前必须）
