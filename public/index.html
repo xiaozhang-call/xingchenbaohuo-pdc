@@ -573,6 +573,10 @@ $('acc-hook-save').onclick = async () => {
 };
 $('acc-hook-test').onclick = async () => {
   if (!CUR) return toast('先选一个账号', false);
+  const hook = $('acc-hook').value.trim();
+  // 先按输入框的内容保存，再发测试，避免“填了没保存”导致看起来没配置
+  const saved = await apiRaw('PATCH', '/api/accounts/' + CUR, { notify: { webhook: hook, enabled: !!hook } });
+  if (!saved.ok) return toast('保存失败：' + (saved.error || ''), false);
   const r = await apiRaw('POST', '/api/accounts/' + CUR + '/notify/test');
   toast(r.ok ? '测试通知已发送' : '发送失败：' + (r.error || ''), !!r.ok);
 };
