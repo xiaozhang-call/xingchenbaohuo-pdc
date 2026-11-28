@@ -190,6 +190,13 @@ select{background:#0d1526;border:1px solid var(--line);color:var(--txt);border-r
       </div>
       <div id="acc-list" class="acclist"></div>
       <div class="planbox">
+        <label>当前账号的备注名</label>
+        <div class="planrow">
+          <input class="inp" id="acc-rename" placeholder="给这个账号起个名字" style="width:100%">
+          <button class="btn" id="acc-rename-save">保存名字</button>
+        </div>
+      </div>
+      <div class="planbox">
         <label>当前账号的通知 webhook（留空则用全局配置）</label>
         <div class="planrow">
           <input class="inp" id="acc-hook" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/..." style="width:100%">
@@ -518,7 +525,14 @@ function renderAccounts() {
   } else {
     alertRow.style.display = 'none';
   }
-  if (S && S.notify !== undefined) $('acc-hook').value = (S.notify && S.notify.webhook) || '';
+  if (S && S.notify !== undefined) {
+    const hookEl = $('acc-hook');
+    if (document.activeElement !== hookEl) hookEl.value = (S.notify && S.notify.webhook) || '';
+  }
+  if (S && S.account) {
+    const nmEl = $('acc-rename');
+    if (document.activeElement !== nmEl) nmEl.value = S.account.name || '';
+  }
   const box = $('acc-list');
   box.innerHTML = '';
   const map = { online: ['p-ok', '在线'], starting: ['p-warn', '启动'], healing: ['p-warn', '自愈'], error: ['p-err', '异常'], off: ['p-off', '停'] };
@@ -564,6 +578,14 @@ $('acc-resume-all').onclick = async () => {
   const r = await apiRaw('POST', '/api/accounts/resume-all');
   toast(r.ok ? ('已恢复 ' + r.resumed + ' 个' + (r.need_login ? '，其中 ' + r.need_login + ' 个要重新登录' : '')) : '操作失败', !!r.ok);
   poll();
+};
+$('acc-rename-save').onclick = async () => {
+  if (!CUR) return toast('先选一个账号', false);
+  const name = $('acc-rename').value.trim();
+  if (!name) return toast('名字不能为空', false);
+  const r = await apiRaw('PATCH', '/api/accounts/' + CUR, { name });
+  if (r.ok) { toast('已改名为 ' + name); poll(); }
+  else toast('改名失败：' + (r.error || ''), false);
 };
 $('acc-hook-save').onclick = async () => {
   if (!CUR) return toast('先选一个账号', false);

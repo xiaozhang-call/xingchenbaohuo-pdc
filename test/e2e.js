@@ -175,6 +175,18 @@ function stop(child) {
       assert.ok(afterResume.json.accounts.every((a) => a.enabled !== false));
     });
 
+    // 改名
+    const rename = await hit(u('/api/accounts/' + accA), {
+      method: 'PATCH', headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ name: '家里的号' }),
+    });
+    const stRenamed = await hit(u('/api/status?account=' + accA), { headers: { cookie } });
+    ok('能改账号备注名', () => {
+      assert.strictEqual(rename.res.status, 200, rename.text);
+      assert.strictEqual(stRenamed.json.account.name, '家里的号');
+      assert.strictEqual(stRenamed.json.accounts.find((a) => a.id === accA).name, '家里的号');
+    });
+
     // 账号级通知
     const setHook = await hit(u('/api/accounts/' + accA), {
       method: 'PATCH', headers: { 'content-type': 'application/json', cookie },
