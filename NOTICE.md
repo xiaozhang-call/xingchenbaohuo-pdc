@@ -1,27 +1,30 @@
 # 说明
 
-这个仓库不是我原创的，是从 `teleagent-dashboard` 转过来的，名字改成了 `xingchenbaohuo-pdc`。
+## 代码来源
 
-## 来源
+这个仓库不是我写的。主体来自 `teleagent-dashboard`，作者是 GitHub 上的 TimerDev，仓库里的早期提交都是他的。
 
-仓库里的提交作者都是 GitHub 上的 TimerDev，我只是把内容镜像过来。README 里原来写的克隆地址 `TimerDev/teleagent-dashboard` 现在打开是 404。
+README 里原来写的克隆地址 `TimerDev/teleagent-dashboard` 现在打开是 404。`lib/login.js` 的注释说登录流程移植自社区逆向的 teleagent-keepalive v1.3.0，`server.js` 说参考了 muyicn/ctyun-dashboard 的架构。这条链上不止一个人。
 
-`lib/login.js` 开头的注释说，登录流程移植自社区逆向的 teleagent-keepalive v1.3.0；`server.js` 说参考了 muyicn/ctyun-dashboard 的架构。也就是说这条链上的代码不止一个人写的。
+我在原版基础上加了账号池、掉线时间线、按账号通知、批量暂停，修了登录拿不到 token 的问题，补了测试。这些都记在 CHANGELOG 里。
 
 ## 授权
 
-仓库里没有 LICENSE 文件，原作者没声明许可。按默认规则就是保留所有权利，我不能替人授权，也不会给它挂一个 MIT 或 Apache。要再分发、商用或者二次发布，得先找到原作者。
+仓库里没有 LICENSE，原作者没声明许可。按默认规则就是保留所有权利，我不能替他授权，也没给这个仓库套 MIT 或 Apache。
 
-## 它在做什么
+要再分发、商用或者部署给第三方，得先找原作者。
 
-- 用你的账号密码登录 TeleAgent，自动过滑块验证码，换 `operationToken`。
-- 之后每 5 分钟发一次心跳并换票，让平台认为云电脑一直有人用；实例关机或排队时会自己调 `instance/start` 拉起。
-- 调的都是没公开的接口，平台随时能改。
+## 风险
 
-这类自动化通常违反平台服务条款，可能导致账号被限制或封禁。用不用、怎么用，风险自己承担。
+- 工具用你的账号密码登录，自动过滑块，换 `operationToken`。
+- 之后每 5 分钟发心跳和换票，让平台以为云电脑一直有人用；实例关机或排队时会自己调 `instance/start` 拉起。
+- 调的是没公开的接口，平台随时能改。
+- 这些行为通常违反平台服务条款，可能导致账号被限制或封禁。
 
-## 部署时注意
+用不用、怎么用，自己判断。
 
-- 面板密码一定要设，尤其别直接暴露在公网或隧道后面。
-- `data/` 里有 JWT、加密后的密码和密钥，能读这个目录就等于能解出密码。
-- 建议在外面再加一层认证，比如 Cloudflare Access，origin 只绑回环地址。
+## 部署注意
+
+- 面板密码一定要设，尤其别直接放在公网或隧道后面。
+- `data/` 里有 JWT、密码密文和密钥，读到目录就能解出密码。
+- 面板默认只监听 127.0.0.1。要对外的话，建议外面再加一层认证，比如 Cloudflare Access。
