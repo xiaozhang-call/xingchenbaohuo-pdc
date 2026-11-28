@@ -144,6 +144,15 @@ function stop(child) {
       assert.strictEqual(addA.json.ok, true);
       assert.ok(addA.json.account && addA.json.account.id);
     });
+    const dup = await hit(u('/api/accounts'), {
+      method: 'POST', headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ name: 'dup', account: 'e2e-a' }),
+    });
+    ok('重复添加同一账号 → 400 并说明原因', () => {
+      assert.strictEqual(dup.res.status, 400, dup.text);
+      assert.ok(/已经在列表里/.test(dup.json.error), dup.text);
+    });
+
     const accA = addA.json.account.id;
 
     const st = await hit(u('/api/status'), { headers: { cookie } });
