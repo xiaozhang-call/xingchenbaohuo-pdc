@@ -1,5 +1,13 @@
 # 变更记录
 
+## 2.4.6
+
+企微通知在 Windows 上一直报 "fetch failed"，只说是失败，看不出为什么。现在把底层原因带出来，
+比如 ENOTFOUND（域名解析不了）、ETIMEDOUT、ECONNRESET，并且失败会重试一次。
+
+另外启动时把 DNS 解析顺序设成 IPv4 优先。Windows 上 Node 的 fetch 经常先试 IPv6，
+那台机器的 IPv6 不通就会直接失败，表现就是一句 fetch failed。
+
 ## 2.4.5
 
 登录失败时前端只显示 internal_error，看不到到底卡在哪。原因是改成账号池时把这条路由的错误处理漏了，

@@ -5,6 +5,10 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const dns = require('dns');
+
+// Windows 上 Node 的 fetch 经常因为先试 IPv6 而直接失败，这里统一优先 IPv4
+try { dns.setDefaultResultOrder('ipv4first'); } catch { /* 老版本 Node 忽略 */ }
 
 const Log = require('./lib/log');
 const Notifier = require('./lib/notify');
