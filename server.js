@@ -232,10 +232,22 @@ async function handle(req, res) {
     }
     if (req.method === 'POST' && sub === 'login') {
       const b = await readJson(req);
-      const r = await accounts.login(id, { account: b.account, password: b.password, remember: b.remember !== false });
-      return json(res, r);
+      try {
+        const r = await accounts.login(id, { account: b.account, password: b.password, remember: b.remember !== false });
+        return json(res, r);
+      } catch (e) {
+        log.warn('Login', `登录失败（账号 ${id}）：${e.message}`);
+        return json(res, { ok: false, error: e.message }, 400);
+      }
     }
-    if (req.method === 'POST' && sub === 'relogin') return json(res, await accounts.relogin(id));
+    if (req.method === 'POST' && sub === 'relogin') {
+      try {
+        return json(res, await accounts.relogin(id));
+      } catch (e) {
+        log.warn('Login', `续期失败（账号 ${id}）：${e.message}`);
+        return json(res, { ok: false, error: e.message }, 400);
+      }
+    }
     if (req.method === 'POST' && sub === 'logout') return json(res, accounts.logout(id));
     if (req.method === 'POST' && sub === 'keepalive/toggle') return json(res, accounts.toggle(id));
     if (req.method === 'POST' && sub === 'keepalive/reconnect') return json(res, await accounts.reconnect(id));
@@ -287,9 +299,22 @@ async function handle(req, res) {
     const account = String(b.account || '').trim() || c.rec.account;
     const password = String(b.password || '');
     if (!account || !password) return json(res, { ok: false, error: '账号和密码都要填' }, 400);
-    return json(res, await accounts.login(c.rec.id, { account, password, remember: b.remember !== false }));
+    try {
+      return json(res, await accounts.login(c.rec.id, { account, password, remember: b.remember !== false }));
+    } catch (e) {
+      log.warn('Login', `登录失败（${c.rec.name}）：${e.message}`);
+      return json(res, { ok: false, error: e.message }, 400);
+    }
   }
-  if (req.method === 'POST' && pathname === '/api/auth/relogin') return json(res, await accounts.relogin(needAccount(req, url).rec.id));
+  if (req.method === 'POST' && pathname === '/api/auth/relogin') {
+    const c = needAccount(req, url);
+    try {
+      return json(res, await accounts.relogin(c.rec.id));
+    } catch (e) {
+      log.warn('Login', `续期失败（${c.rec.name}）：${e.message}`);
+      return json(res, { ok: false, error: e.message }, 400);
+    }
+  }
   if (req.method === 'POST' && pathname === '/api/auth/logout') return json(res, accounts.logout(needAccount(req, url).rec.id));
   if (req.method === 'POST' && pathname === '/api/keepalive/toggle') return json(res, accounts.toggle(needAccount(req, url).rec.id));
   if (req.method === 'POST' && pathname === '/api/keepalive/reconnect') return json(res, await accounts.reconnect(needAccount(req, url).rec.id));
@@ -352,7 +377,7 @@ function pickSummary(id) {
 
 const server = http.createServer((req, res) => {
   handle(req, res).catch((e) => {
-    log.error('HTTP', `请求处理异常（${req.method} ${req.url}）：${e && e.message}`);
+    log.error('HTTP', `请求处理异常（${req.method} ${req.url}）：${e && e.message}${e && e.stack ? '\n' + String(e.stack).split('\n').slice(1, 4).join(' | ') : ''}`);
     if (res.headersSent) return res.end();
     const code = (e && Number(e.status)) || 500;
     json(res, { error: code < 500 ? String(e.message) : 'internal_error' }, code);

@@ -184,6 +184,16 @@ function stop(child) {
       assert.ok(afterResume.json.accounts.every((a) => a.enabled !== false));
     });
 
+    // 登录失败要回具体原因，不能是 500 internal_error
+    const loginErr = await hit(u('/api/auth/login'), {
+      method: 'POST', headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ account: 'e2e-a', password: 'x' }),
+    });
+    ok('登录失败返回 400 并带原因（不再吞成 internal_error）', () => {
+      assert.strictEqual(loginErr.res.status, 400, loginErr.text);
+      assert.ok(loginErr.json.error && loginErr.json.error !== 'internal_error', loginErr.text);
+    });
+
     // 改名
     const rename = await hit(u('/api/accounts/' + accA), {
       method: 'PATCH', headers: { 'content-type': 'application/json', cookie },
