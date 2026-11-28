@@ -69,6 +69,13 @@ select{background:#0d1526;border:1px solid var(--line);color:var(--txt);border-r
 .tlline b{font-weight:500}
 .tlline.up b{color:var(--ok)}
 .tlline.down b{color:var(--err)}
+.acclist{margin-top:10px;display:flex;flex-direction:column;gap:6px}
+.accrow{display:flex;align-items:center;gap:8px;padding:7px 9px;border:1px solid var(--line);border-radius:9px;background:var(--card2);cursor:pointer}
+.accrow.on{border-color:#3b82f6;background:#152238}
+.accrow .nm{font-size:13px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.accrow .nm small{display:block;color:#5b6f8f;font-size:10px;margin-top:2px}
+.accrow .x{font-size:11px;color:#7f8ea8;padding:2px 6px;border-radius:6px;border:1px solid var(--line)}
+.accrow .x:hover{color:var(--err);border-color:var(--err)}
 </style>
 </head>
 <body>
@@ -172,6 +179,22 @@ select{background:#0d1526;border:1px solid var(--line);color:var(--txt);border-r
       <div class="sub" style="margin-top:6px">本卡片为工具所在机器（部署机）自身状态；云电脑状态看「实例保活」卡片</div>
     </div>
 
+    <!-- 账号池 -->
+    <div class="card">
+      <h2>👥 账号池 <span id="acc-pill" class="pill p-off">--</span></h2>
+      <div class="big" id="acc-summary">--</div>
+      <div id="acc-list" class="acclist"></div>
+      <div class="planbox">
+        <label>添加账号（密码可以先不填，稍后在下面登录）</label>
+        <div class="planrow">
+          <input class="inp" id="acc-name" placeholder="备注名" style="width:88px">
+          <input class="inp" id="acc-user" placeholder="手机号/账号" style="width:120px">
+          <input class="inp" id="acc-pass" type="password" placeholder="密码（可空）" style="width:110px">
+          <button class="btn primary" id="acc-add">添加</button>
+        </div>
+      </div>
+    </div>
+
     <!-- 账号登录 -->
     <div class="card">
       <h2>🔑 账号登录 <span id="lg-pill" class="pill p-off">--</span></h2>
@@ -220,11 +243,15 @@ select{background:#0d1526;border:1px solid var(--line);color:var(--txt);border-r
 <script>
 const $ = (id) => document.getElementById(id);
 let S = null;
+let CUR = localStorage.getItem('ta_account') || '';
+// 所有账号相关请求自动带上 ?account=<当前选中>
+const withAcc = (url) => CUR ? url + (url.indexOf('?') >= 0 ? '&' : '?') + 'account=' + encodeURIComponent(CUR) : url;
 
 async function poll() {
   try {
-    const r = await fetch('/api/status');
+    const r = await fetch(withAcc('/api/status'));
     S = await r.json();
+    if (S && S.account && S.account.id !== CUR) { CUR = S.account.id; localStorage.setItem('ta_account', CUR); }
     render();
   } catch (e) {
     // 不要把渲染异常吞掉：控制台留痕，界面保持上一次状态继续轮询
@@ -236,7 +263,7 @@ poll();
 
 async function loadTimeline() {
   try {
-    const r = await fetch('/api/timeline');
+    const r = await fetch(withAcc('/api/timeline'));
     if (!r.ok) return;
     renderTimeline(await r.json());
   } catch (e) { /* 静默，下一轮再试 */ }
@@ -285,6 +312,14 @@ setInterval(loadLogs, 5000);
 loadLogs();
 
 function render() {
+  renderAccounts();
+  if (!S || !S.account) {
+    $('ka-state').className = 'pill p-off'; $('ka-state').textContent = '无账号';
+    $('ka-uptime').textContent = '先添加账号';
+    $('tl-pill').className = 'pill p-off'; $('tl-pill').textContent = '--';
+    $('lg-pill').className = 'pill p-off'; $('lg-pill').textContent = '--';
+    return;
+  }
   const { auth, keepalive: ka, points: pt, power: pw, system: sy, scheduler: sc } = S;
   // 保活
   const pill = $('ka-state');
@@ -373,7 +408,7 @@ function ago(iso) {
 
 async function loadLogs() {
   try {
-    const r = await fetch('/api/logs');
+    const r = await fetch(withAcc('/api/logs'));
     const ls = await r.json();
     $('logs').innerHTML = ls.map((l) =>
       `<div class="logline ${l.level}"><span class="t">${l.timestamp}</span> <span class="s">[${l.source}]</span> <span class="m">${esc(l.message)}</span></div>`
@@ -392,7 +427,7 @@ function toast(msg, ok=true) {
 async function post(url, body) {
   const opt = { method: 'POST' };
   if (body) { opt.headers = { 'content-type': 'application/json' }; opt.body = JSON.stringify(body); }
-  const r = await fetch(url, opt);
+  const r = await fetch(withAcc(url), opt);
   return r.json().catch(() => ({}));
 }
 
@@ -419,7 +454,7 @@ $('lg-login').onclick = async () => {
   const btn = $('lg-login');
   btn.disabled = true; btn.textContent = '登录中（含滑块校验）…';
   try {
-    const r = await fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' },
+    const r = await fetch(withAcc('/api/auth/login'), { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ account, password, remember: $('lg-remember').checked }) });
     const j = await r.json().catch(() => ({}));
     toast(j.ok ? `✅ 登录成功，凭据有效期至 ${j.expires_text}（剩 ${j.days_left} 天）` : '登录失败：' + (j.error || '未知'), !!j.ok);
@@ -443,6 +478,74 @@ $('pt-claim').onclick = async () => {
   const r = await post('/api/points/claim');
   $('pt-claim').disabled = false;
   toast(r.status === 'claimed' ? '✅ 领取成功 +100 积分' : r.status === 'already_claimed' ? '今日已领取过' : '结果：' + (r.status || r.error || '未知'), r.ok);
+};
+
+
+async function apiRaw(method, url, body) {
+  const opt = { method };
+  if (body) { opt.headers = { 'content-type': 'application/json' }; opt.body = JSON.stringify(body); }
+  const r = await fetch(url, opt);
+  return r.json().catch(() => ({}));
+}
+
+function renderAccounts() {
+  const list = (S && S.accounts) || [];
+  const online = list.filter((a) => a.state === 'online').length;
+  const pill = $('acc-pill');
+  if (!list.length) { pill.className = 'pill p-off'; pill.textContent = '空'; }
+  else if (online === list.length) { pill.className = 'pill p-ok'; pill.textContent = '全部在线'; }
+  else { pill.className = 'pill p-warn'; pill.textContent = online + '/' + list.length + ' 在线'; }
+  const todayDown = list.reduce((n, a) => n + (a.today_down || 0), 0);
+  $('acc-summary').textContent = list.length ? (list.length + ' 个账号 · 今日掉线 ' + todayDown + ' 次') : '还没有账号，先在下面添加';
+  const box = $('acc-list');
+  box.innerHTML = '';
+  const map = { online: ['p-ok', '在线'], starting: ['p-warn', '启动'], healing: ['p-warn', '自愈'], error: ['p-err', '异常'], off: ['p-off', '停'] };
+  for (const a of list) {
+    const row = document.createElement('div');
+    row.className = 'accrow' + (a.id === CUR ? ' on' : '');
+    const nm = document.createElement('div'); nm.className = 'nm';
+    nm.textContent = a.name;
+    const sm = document.createElement('small');
+    sm.textContent = (a.account_masked || '未登录')
+      + (a.points != null ? ' · ' + a.points + ' 分' : '')
+      + (a.today_down ? ' · 今日掉线 ' + a.today_down : '')
+      + (a.ok ? '' : ' · 无凭据');
+    nm.appendChild(sm);
+    const st = document.createElement('span');
+    const [cls, txt] = map[a.state] || ['p-off', a.state || '--'];
+    st.className = 'pill ' + cls; st.textContent = txt;
+    const del = document.createElement('span'); del.className = 'x'; del.textContent = '删除';
+    del.onclick = (ev) => {
+      ev.stopPropagation();
+      confirmBox('删除账号', '将从面板移除「' + a.name + '」，并删除它本地的 JWT、密码和日志。云电脑本身不受影响。', async () => {
+        const r = await apiRaw('DELETE', '/api/accounts/' + a.id);
+        if (r.ok) {
+          if (CUR === a.id) { CUR = ''; localStorage.removeItem('ta_account'); }
+          toast('已删除'); poll();
+        } else toast('删除失败：' + (r.error || ''), false);
+      });
+    };
+    row.appendChild(nm); row.appendChild(st); row.appendChild(del);
+    row.onclick = () => { CUR = a.id; localStorage.setItem('ta_account', a.id); poll(); loadLogs(); loadTimeline(); };
+    box.appendChild(row);
+  }
+}
+
+$('acc-add').onclick = async () => {
+  const name = $('acc-name').value.trim();
+  const account = $('acc-user').value.trim();
+  const password = $('acc-pass').value;
+  if (!account) return toast('先填手机号 / 账号', false);
+  const btn = $('acc-add');
+  btn.disabled = true; btn.textContent = password ? '添加并登录…' : '添加…';
+  const r = await apiRaw('POST', '/api/accounts', { name, account, password });
+  btn.disabled = false; btn.textContent = '添加';
+  if (!r.ok) return toast('添加失败：' + (r.error || ''), false);
+  CUR = r.account.id; localStorage.setItem('ta_account', CUR);
+  $('acc-name').value = ''; $('acc-user').value = ''; $('acc-pass').value = '';
+  if (r.login_error) toast('已添加，但登录失败：' + r.login_error, false);
+  else toast(password ? '已添加并登录' : '已添加');
+  poll(); loadLogs(); loadTimeline();
 };
 
 let cfAction = null;
@@ -491,7 +594,7 @@ $('pw-plan-save').onclick = async () => {
     weekday: parseInt($('pw-plan-day').value, 10) || 0,
     time: $('pw-plan-time').value || '04:30',
   } } };
-  const r = await fetch('/api/config', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const r = await fetch(withAcc('/api/config'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
   toast(j.ok ? ($('pw-plan-on').checked ? `✅ 计划已保存：${$('pw-plan-mode').value === 'weekly' ? '每周' + ['日','一','二','三','四','五','六'][parseInt($('pw-plan-day').value,10)] : '每日'} ${$('pw-plan-time').value || '04:30'}` : '已停用定时重启') : '保存失败：' + (j.error || '未知'), !!j.ok);
   poll();
@@ -499,7 +602,7 @@ $('pw-plan-save').onclick = async () => {
 $('ka-refresh-save').onclick = async () => {
   const refresh = parseInt($('cfg-refresh').value || '300', 10);
   if (!refresh || refresh < 60) return toast('保活间隔不能小于 60 秒', false);
-  const r = await fetch('/api/config', { method: 'POST', headers: { 'content-type': 'application/json' },
+  const r = await fetch(withAcc('/api/config'), { method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ keepalive: { refreshSec: refresh } }) });
   const j = await r.json().catch(() => ({}));
   toast(j.ok ? `✅ 保活间隔已保存：${refresh} 秒` : '保存失败：' + (j.error || ''), !!j.ok);
@@ -508,7 +611,7 @@ $('ka-refresh-save').onclick = async () => {
 $('pt-time-save').onclick = async () => {
   const t = $('cfg-time').value;
   if (!/^\d{2}:\d{2}$/.test(t || '')) return toast('先选一个领取时间', false);
-  const r = await fetch('/api/config', { method: 'POST', headers: { 'content-type': 'application/json' },
+  const r = await fetch(withAcc('/api/config'), { method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ points: { claim_time: t } }) });
   const j = await r.json().catch(() => ({}));
   toast(j.ok ? `✅ 每日领取时间已保存：${t}` : '保存失败：' + (j.error || ''), !!j.ok);

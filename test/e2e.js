@@ -134,6 +134,18 @@ function stop(child) {
     });
     const cookie = cookieHeader.split(';')[0];
 
+    // 账号池：先加一个账号，后面的状态接口都基于它
+    const addA = await hit(u('/api/accounts'), {
+      method: 'POST', headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ name: 'e2e-a', account: 'e2e-a' }),
+    });
+    ok('能添加账号（不填密码则不登录）', () => {
+      assert.strictEqual(addA.res.status, 200, addA.text);
+      assert.strictEqual(addA.json.ok, true);
+      assert.ok(addA.json.account && addA.json.account.id);
+    });
+    const accA = addA.json.account.id;
+
     const st = await hit(u('/api/status'), { headers: { cookie } });
     ok('带 Cookie 拿到 /api/status（含版本与面板状态）', () => {
       assert.strictEqual(st.res.status, 200);
@@ -141,6 +153,26 @@ function stop(child) {
       assert.strictEqual(st.json.panel.auth_enabled, true);
       assert.ok(st.json.auth && st.json.keepalive && st.json.system);
       assert.ok(st.json.system.disk_total_gb === null || st.json.system.disk_total_gb > 0);
+    });
+
+    const addB = await hit(u('/api/accounts'), {
+      method: 'POST', headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ name: 'e2e-b', account: 'e2e-b' }),
+    });
+    const accB = addB.json.account.id;
+    const statusB = await hit(u('/api/status?account=' + accB), { headers: { cookie } });
+    const list = await hit(u('/api/accounts'), { headers: { cookie } });
+    ok('多账号互相隔离，且能按 id 切换', () => {
+      assert.strictEqual(statusB.json.account.id, accB);
+      assert.strictEqual(list.json.accounts.length, 2);
+      assert.deepStrictEqual(list.json.accounts.map((a) => a.name).sort(), ['e2e-a', 'e2e-b']);
+    });
+    const delB = await hit(u('/api/accounts/' + accB), { method: 'DELETE', headers: { cookie } });
+    const list2 = await hit(u('/api/accounts'), { headers: { cookie } });
+    ok('删除账号后列表只剩一个', () => {
+      assert.strictEqual(delB.res.status, 200);
+      assert.strictEqual(list2.json.accounts.length, 1);
+      assert.strictEqual(list2.json.accounts[0].id, accA);
     });
 
     ok('状态里不出现明文密码', () => {
