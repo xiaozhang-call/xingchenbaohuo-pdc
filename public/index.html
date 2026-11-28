@@ -183,7 +183,20 @@ select{background:#0d1526;border:1px solid var(--line);color:var(--txt);border-r
     <div class="card">
       <h2>👥 账号池 <span id="acc-pill" class="pill p-off">--</span></h2>
       <div class="big" id="acc-summary">--</div>
+      <div class="row" id="acc-alert-row" style="display:none"><span>异常</span><b id="acc-alert" style="color:var(--err)">--</b></div>
+      <div class="actions">
+        <button class="btn" id="acc-pause-all">全部暂停</button>
+        <button class="btn" id="acc-resume-all">全部恢复</button>
+      </div>
       <div id="acc-list" class="acclist"></div>
+      <div class="planbox">
+        <label>当前账号的通知 webhook（留空则用全局配置）</label>
+        <div class="planrow">
+          <input class="inp" id="acc-hook" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/..." style="width:100%">
+          <button class="btn" id="acc-hook-save">保存</button>
+          <button class="btn" id="acc-hook-test">测试</button>
+        </div>
+      </div>
       <div class="planbox">
         <label>添加账号（密码可以先不填，稍后在下面登录）</label>
         <div class="planrow">
@@ -497,6 +510,15 @@ function renderAccounts() {
   else { pill.className = 'pill p-warn'; pill.textContent = online + '/' + list.length + ' 在线'; }
   const todayDown = list.reduce((n, a) => n + (a.today_down || 0), 0);
   $('acc-summary').textContent = list.length ? (list.length + ' 个账号 · 今日掉线 ' + todayDown + ' 次') : '还没有账号，先在下面添加';
+  const bad = list.filter((a) => a.last_error);
+  const alertRow = $('acc-alert-row');
+  if (bad.length) {
+    alertRow.style.display = '';
+    $('acc-alert').textContent = bad.length + ' 个账号在报错：' + bad.slice(0, 3).map((a) => a.name).join('、') + (bad.length > 3 ? ' 等' : '');
+  } else {
+    alertRow.style.display = 'none';
+  }
+  if (S && S.notify !== undefined) $('acc-hook').value = (S.notify && S.notify.webhook) || '';
   const box = $('acc-list');
   box.innerHTML = '';
   const map = { online: ['p-ok', '在线'], starting: ['p-warn', '启动'], healing: ['p-warn', '自愈'], error: ['p-err', '异常'], off: ['p-off', '停'] };
@@ -530,6 +552,30 @@ function renderAccounts() {
     box.appendChild(row);
   }
 }
+
+$('acc-pause-all').onclick = () => {
+  confirmBox('暂停全部账号', '会停止所有账号的保活，凭据和记录都保留。适合出现异常时先停手，确定？', async () => {
+    const r = await apiRaw('POST', '/api/accounts/pause-all');
+    toast(r.ok ? '已暂停 ' + r.paused + ' 个账号' : '操作失败', !!r.ok);
+    poll();
+  });
+};
+$('acc-resume-all').onclick = async () => {
+  const r = await apiRaw('POST', '/api/accounts/resume-all');
+  toast(r.ok ? ('已恢复 ' + r.resumed + ' 个' + (r.need_login ? '，其中 ' + r.need_login + ' 个要重新登录' : '')) : '操作失败', !!r.ok);
+  poll();
+};
+$('acc-hook-save').onclick = async () => {
+  if (!CUR) return toast('先选一个账号', false);
+  const hook = $('acc-hook').value.trim();
+  const r = await apiRaw('PATCH', '/api/accounts/' + CUR, { notify: { webhook: hook, enabled: !!hook } });
+  toast(r.ok ? (hook ? '已保存该账号的通知' : '已清空该账号的通知') : '保存失败：' + (r.error || ''), !!r.ok);
+};
+$('acc-hook-test').onclick = async () => {
+  if (!CUR) return toast('先选一个账号', false);
+  const r = await apiRaw('POST', '/api/accounts/' + CUR + '/notify/test');
+  toast(r.ok ? '测试通知已发送' : '发送失败：' + (r.error || ''), !!r.ok);
+};
 
 $('acc-add').onclick = async () => {
   const name = $('acc-name').value.trim();

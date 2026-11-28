@@ -159,6 +159,33 @@ function stop(child) {
       method: 'POST', headers: { 'content-type': 'application/json', cookie },
       body: JSON.stringify({ name: 'e2e-b', account: 'e2e-b' }),
     });
+    // 一键暂停 / 恢复
+    const pause = await hit(u('/api/accounts/pause-all'), { method: 'POST', headers: { cookie } });
+    const afterPause = await hit(u('/api/accounts'), { headers: { cookie } });
+    ok('一键暂停把账号都停掉（不删凭据）', () => {
+      assert.strictEqual(pause.json.ok, true);
+      assert.ok(pause.json.paused >= 1);
+      assert.ok(afterPause.json.accounts.every((a) => a.enabled === false));
+    });
+    const resume = await hit(u('/api/accounts/resume-all'), { method: 'POST', headers: { cookie } });
+    const afterResume = await hit(u('/api/accounts'), { headers: { cookie } });
+    ok('一键恢复重新启用账号', () => {
+      assert.strictEqual(resume.json.ok, true);
+      assert.ok(resume.json.resumed >= 1);
+      assert.ok(afterResume.json.accounts.every((a) => a.enabled !== false));
+    });
+
+    // 账号级通知
+    const setHook = await hit(u('/api/accounts/' + accA), {
+      method: 'PATCH', headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ notify: { webhook: 'https://example.com/hook', enabled: true } }),
+    });
+    const stWithHook = await hit(u('/api/status?account=' + accA), { headers: { cookie } });
+    ok('能给单个账号单独配通知 webhook', () => {
+      assert.strictEqual(setHook.res.status, 200);
+      assert.strictEqual(stWithHook.json.notify.webhook, 'https://example.com/hook');
+    });
+
     const accB = addB.json.account.id;
     const statusB = await hit(u('/api/status?account=' + accB), { headers: { cookie } });
     const list = await hit(u('/api/accounts'), { headers: { cookie } });

@@ -1,6 +1,6 @@
 {
   "name": "teleagent-dashboard",
-  "version": "2.4.0",
+  "version": "2.4.1",
   "description": "TeleAgent cloud PC keepalive + daily points + power management console",
   "main": "server.js",
   "scripts": {

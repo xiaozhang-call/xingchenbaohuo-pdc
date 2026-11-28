@@ -136,6 +136,7 @@ function statusOf(c) {
     power: d.power,
     scheduler: d.scheduler,
     timeline: d.timeline,
+    notify: d.notify,
     system: sysmon.snapshot(),
     panel: { auth_enabled: panelAuth.enabled, user: panelAuth.enabled ? panelAuth.user : null },
   };
@@ -210,6 +211,10 @@ async function handle(req, res) {
     return json(res, { ok: true, account: pickSummary(rec.id), login_error: loginError });
   }
 
+  // 一键暂停 / 恢复（放在 :id 之前，避免被当成账号 id）
+  if (req.method === 'POST' && pathname === '/api/accounts/pause-all') return json(res, accounts.pauseAll());
+  if (req.method === 'POST' && pathname === '/api/accounts/resume-all') return json(res, accounts.resumeAll());
+
   const accMatch = /^\/api\/accounts\/([0-9a-zA-Z]+)(?:\/(.+))?$/.exec(pathname);
   if (accMatch) {
     const id = accMatch[1];
@@ -222,7 +227,7 @@ async function handle(req, res) {
     }
     if (req.method === 'PATCH' && !sub) {
       const b = await readJson(req);
-      const rec = accounts.update(id, { name: b.name, enabled: b.enabled });
+      const rec = accounts.update(id, { name: b.name, enabled: b.enabled, notify: b.notify });
       return json(res, { ok: true, account: pickSummary(rec.id) });
     }
     if (req.method === 'POST' && sub === 'login') {
@@ -251,6 +256,7 @@ async function handle(req, res) {
       const n = Math.min(500, Math.max(10, parseInt(url.searchParams.get('n') || '200', 10)));
       return json(res, accounts.logs(id, n));
     }
+    if (req.method === 'POST' && sub === 'notify/test') return json(res, await accounts.testNotify(id));
     if (req.method === 'POST' && sub === 'config') return json(res, accounts.patchConfig(id, await readJson(req)));
     return json(res, { ok: false, error: 'not_found' }, 404);
   }
