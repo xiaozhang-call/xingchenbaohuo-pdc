@@ -56,6 +56,27 @@ function logStub() {
   return { lines, info: mk('I'), warn: mk('W'), error: mk('E'), debug: mk('D') };
 }
 
+// 用假 fetch 跑渠道发送，避免真的往外网发请求
+function fakeFetchSeq(list) {
+  const calls = [];
+  const fn = async (url, opts) => {
+    calls.push({ url: String(url), opts: opts || {}, body: (opts && opts.body) || '' });
+    const r = (list && list.length ? list.shift() : { status: 200, body: '{}' });
+    return {
+      ok: r.status >= 200 && r.status < 300,
+      status: r.status,
+      text: async () => r.body || '',
+    };
+  };
+  fn.calls = calls;
+  return fn;
+}
+async function withFetch(handler, fn) {
+  const orig = global.fetch;
+  global.fetch = handler;
+  try { return await fn(); } finally { global.fetch = orig; }
+}
+
 // ---------------- 最小 PNG 编码（只给测试造图用） ----------------
 const CRC_TABLE = (() => {
   const t = new Int32Array(256);
@@ -338,6 +359,29 @@ okAsync('401 错误对象带 auth 标记（供 loop 触发重登）', async () =
   assert.strictEqual(e.auth, true);
 });
 
+okAsync('保活连续失败 3 轮推一次，恢复后再推一次', async () => {
+  const events = [];
+  const ka = new KeepAlive({ jwt: 'jwt' }, kaConfig, logStub(), { event: async (k, t) => { events.push({ k, t }); } });
+  ka.noteRoundFailure(new Error('busy1'));
+  ka.noteRoundFailure(new Error('busy2'));
+  assert.strictEqual(events.length, 0, '前两轮不推');
+  ka.noteRoundFailure(new Error('busy3'));
+  assert.strictEqual(events.length, 1);
+  assert.strictEqual(events[0].k, 'keepalive-fail');
+  ka.noteRoundFailure(new Error('busy4'));
+  assert.strictEqual(events.length, 1, '同一次故障只推一次');
+  assert.strictEqual(ka.noteRecovered(), 4);
+  assert.strictEqual(events.length, 2);
+  assert.strictEqual(events[1].k, 'keepalive-recover');
+  assert.strictEqual(ka.consecutiveFailures, 0);
+
+  // 只抖两下就恢复：不告警
+  ka.noteRoundFailure(new Error('blip'));
+  ka.noteRoundFailure(new Error('blip'));
+  ka.noteRecovered();
+  assert.strictEqual(events.length, 2);
+});
+
 // ---------------- 5. 登录凭证换取（两条通道） ----------------
 console.log('登录凭证换取');
 function fakeRes({ status = 200, headers = {}, body = '' } = {}) {
@@ -449,29 +493,360 @@ okAsync('非 agent 域回跳直接报错，不做无谓请求', async () => {
   await assert.rejects(l.exchangeForToken('https://evil.example.com/x?code=1', {}, fakeRes()), /不是 agent 域/);
 });
 
-// ---------------- 5. 面板鉴权 ----------------
-console.log('面板鉴权');
-okAsync('密码校验 / 错误锁定 / Cookie 签名', async () => {
+// ---------------- 5. 面板多用户鉴权 ----------------
+console.log('面板多用户 / 账号归属');
+okAsync('旧版密码迁移成管理员 / scrypt 不落明文 / 用户名唯一 / 改密踢旧会话', async () => {
   await withEnv({ TA_PANEL_USER: 'admin', TA_PANEL_PASSWORD: 'unit-test-pw', TA_PANEL_PASSWORD_HASH: null }, async () => {
-    const PanelAuth = require(path.join(ROOT, 'lib/panelauth'));
-    const pa = new PanelAuth({}, logStub());
-    assert.strictEqual(pa.enabled, true);
-    assert.strictEqual(pa.verifyLogin('admin', 'unit-test-pw').ok, true);
-    assert.strictEqual(pa.verifyLogin('admin', 'root').ok, false);
-    const req = { headers: { accept: 'text/html' }, socket: {}, url: '/' };
-    const cookie = pa.issueCookie(req);
-    assert.ok(/HttpOnly/.test(cookie) && /SameSite=Strict/.test(cookie));
-    const fakeReq = { headers: { cookie: cookie.split(';')[0] }, socket: {} };
-    assert.strictEqual(pa._verifyCookie(fakeReq), true);
-    const tampered = { headers: { cookie: cookie.split(';')[0].replace(/\.[0-9a-f]+$/, '.deadbeef') }, socket: {} };
-    assert.strictEqual(pa._verifyCookie(tampered), false);
-    // 8 次错误后锁定
-    for (let i = 0; i < 8; i++) pa.verifyLogin('admin', 'bad' + i);
-    assert.strictEqual(pa.verifyLogin('admin', 'unit-test-pw').ok, false);
+    const dir = fs.mkdtempSync(path.join(tmpRoot, 'users-'));
+    const Users = require(path.join(ROOT, 'lib/users'));
+    const users = new Users({ dataDir: dir, config: {}, log: logStub() });
+    assert.strictEqual(users.count(), 1, '首次启动应从环境变量迁出管理员');
+    const admin = users.list()[0];
+    assert.strictEqual(admin.username, 'admin');
+    assert.strictEqual(admin.role, 'admin');
+    assert.strictEqual(users.verify('admin', 'unit-test-pw').id, admin.id);
+    assert.strictEqual(users.verify('admin', 'wrong'), null);
+
+    const raw = fs.readFileSync(path.join(dir, 'users.json'), 'utf8');
+    assert.ok(!raw.includes('unit-test-pw'), 'users.json 里不能有明文密码');
+
+    const alice = users.create({ username: 'alice', password: 'alice-pw', role: 'user' });
+    assert.ok(alice.id);
+    assert.throws(() => users.create({ username: 'alice', password: 'whatever' }), /已经存在/);
+    assert.throws(() => users.create({ username: 'bob', password: '123' }), /至少/);
+    assert.strictEqual(users.verify('Alice', 'alice-pw').id, alice.id, '用户名不区分大小写');
+
+    const epoch = users.get(alice.id).epoch;
+    users.setPassword(alice.id, 'new-pw-123');
+    assert.strictEqual(users.get(alice.id).epoch, epoch + 1, '改密码应递增会话纪元');
+    assert.strictEqual(users.verify('alice', 'alice-pw'), null);
+    assert.strictEqual(users.verify('alice', 'new-pw-123').id, alice.id);
+
+    users.update(alice.id, { enabled: false });
+    assert.strictEqual(users.verify('alice', 'new-pw-123'), null, '停用后不能登录');
+    users.update(alice.id, { enabled: true });
+    assert.strictEqual(users.verify('alice', 'new-pw-123').id, alice.id);
   });
 });
 
-// ---------------- 6. 掉线时间线 ----------------
+okAsync('旧版 sha256("用户:密码") 能迁移并照常登录', async () => {
+  const crypto = require('crypto');
+  const hash = crypto.createHash('sha256').update('admin:legacy-pw').digest('hex');
+  await withEnv({ TA_PANEL_USER: 'admin', TA_PANEL_PASSWORD: null, TA_PANEL_PASSWORD_HASH: hash }, async () => {
+    const dir = fs.mkdtempSync(path.join(tmpRoot, 'users-legacy-'));
+    const Users = require(path.join(ROOT, 'lib/users'));
+    const users = new Users({ dataDir: dir, config: {}, log: logStub() });
+    assert.strictEqual(users.count(), 1);
+    assert.strictEqual(users.verify('admin', 'legacy-pw').username, 'admin');
+    assert.strictEqual(users.verify('admin', 'bad'), null);
+  });
+});
+
+okAsync('Cookie 绑定用户 / 只踢自己的会话 / Basic 通道', async () => {
+  await withEnv({ TA_PANEL_USER: 'admin', TA_PANEL_PASSWORD: 'unit-test-pw', TA_PANEL_PASSWORD_HASH: null }, async () => {
+    const dir = fs.mkdtempSync(path.join(tmpRoot, 'panel-'));
+    const Users = require(path.join(ROOT, 'lib/users'));
+    const users = new Users({ dataDir: dir, config: {}, log: logStub() });
+    const admin = users.list()[0];
+    const bob = users.create({ username: 'bob', password: 'bob-pw-1', role: 'user' });
+
+    const PanelAuth = require(path.join(ROOT, 'lib/panelauth'));
+    const pa = new PanelAuth(users, logStub(), dir);
+    assert.strictEqual(pa.enabled, true);
+    assert.strictEqual(pa.verifyLogin('admin', 'unit-test-pw').ok, true);
+    assert.strictEqual(pa.verifyLogin('admin', 'root').ok, false);
+
+    const req = { headers: { accept: 'text/html' }, socket: {}, url: '/' };
+    const cookie = pa.issueCookie(req, admin);
+    assert.ok(/HttpOnly/.test(cookie) && /SameSite=Strict/.test(cookie));
+    const asAdmin = { headers: { cookie: cookie.split(';')[0] }, socket: {} };
+    assert.strictEqual(pa.authenticate(asAdmin).id, admin.id);
+
+    const tampered = { headers: { cookie: cookie.split(';')[0].replace(/\.[0-9a-f]+$/, '.deadbeef') }, socket: {} };
+    assert.strictEqual(pa.authenticate(tampered), null, '签名被改应失效');
+
+    const basic = { headers: { authorization: 'Basic ' + Buffer.from('bob:bob-pw-1').toString('base64') }, socket: {} };
+    assert.strictEqual(pa.authenticate(basic).id, bob.id);
+
+    // 退出 bob 只让 bob 的 Cookie 失效，管理员不受影响
+    const bobCookie = pa.issueCookie(req, bob);
+    const asBob = { headers: { cookie: bobCookie.split(';')[0] }, socket: {} };
+    assert.strictEqual(pa.authenticate(asBob).id, bob.id);
+    pa.revokeSession(bob.id);
+    assert.strictEqual(pa.authenticate(asBob), null);
+    assert.strictEqual(pa.authenticate(asAdmin).id, admin.id, '不该影响别人的会话');
+
+    // 8 次错误后锁定该用户名
+    for (let i = 0; i < 8; i++) pa.verifyLogin('bob', 'bad' + i);
+    assert.strictEqual(pa.verifyLogin('bob', 'bob-pw-1').ok, false);
+  });
+});
+
+okAsync('账号按 owner 隔离：普通用户看不到别人的号', async () => {
+  await withEnv({ TA_PANEL_PASSWORD: null, TA_PANEL_PASSWORD_HASH: null }, async () => {
+    const dir = fs.mkdtempSync(path.join(tmpRoot, 'owner-'));
+    const Accounts = require(path.join(ROOT, 'lib/accounts'));
+    const accs = new Accounts({ dataDir: dir, config: {}, notifier: null, log: logStub(), offline: true, defaultOwner: 'admin1' });
+    const a = accs.add({ name: 'admin-a', account: '13800000001', owner: 'admin1' });
+    const b = accs.add({ name: 'alice-a', account: '13800000002', owner: 'alice1' });
+    const admin = { id: 'admin1', username: 'admin', role: 'admin' };
+    const alice = { id: 'alice1', username: 'alice', role: 'user' };
+
+    assert.strictEqual(accs.listFor(admin).length, 2);
+    assert.strictEqual(accs.listFor(alice).length, 1);
+    assert.strictEqual(accs.listFor(alice)[0].id, b.id);
+    assert.strictEqual(accs.canAccess(alice, b.id), true);
+    assert.strictEqual(accs.canAccess(alice, a.id), false);
+    assert.strictEqual(accs.summaryFor(alice).length, 1);
+    assert.strictEqual(accs.summaryFor(alice)[0].owner, 'alice1');
+
+    // 暂停全员只影响自己可见的号
+    accs.pauseAll(alice);
+    assert.strictEqual(accs.records.find((r) => r.id === b.id).enabled, false);
+    assert.strictEqual(accs.records.find((r) => r.id === a.id).enabled, true);
+    accs.resumeAll(alice);
+    assert.strictEqual(accs.records.find((r) => r.id === b.id).enabled, true);
+
+    // 删用户时把号转走，凭据不丢
+    assert.strictEqual(accs.reassignOwner('alice1', 'admin1'), 1);
+    assert.strictEqual(accs.listFor(alice).length, 0);
+    assert.strictEqual(accs.records.find((r) => r.id === b.id).owner, 'admin1');
+
+    // 老数据（没有 owner）自动归给主管理员
+    accs.records.push({ id: 'legacy1', name: 'old', account: '', enabled: true });
+    accs.save();
+    fs.writeFileSync(path.join(dir, 'accounts.json'), JSON.stringify({ accounts: [{ id: 'legacy1', name: 'old', account: '', enabled: true }] }));
+    const accs2 = new Accounts({ dataDir: dir, config: {}, notifier: null, log: logStub(), offline: true, defaultOwner: 'admin1' });
+    assert.strictEqual(accs2.records[0].owner, 'admin1');
+  });
+});
+
+// ---------------- 6. 推送渠道 ----------------
+console.log('推送渠道');
+const Channels = require(path.join(ROOT, 'lib/channels'));
+
+ok('渠道规范化：未知类型丢弃、字段白名单、必填校验', () => {
+  assert.strictEqual(Channels.normalizeChannel({ type: 'nope' }), null);
+  assert.strictEqual(Channels.normalizeChannel(null), null);
+  const ch = Channels.normalizeChannel({
+    id: 'abcd1234', type: 'wecom', name: '  ', config: { webhook: ' https://x ', extra: 'y' },
+  });
+  assert.strictEqual(ch.id, 'abcd1234');
+  assert.strictEqual(ch.type, 'wecom');
+  assert.strictEqual(ch.config.webhook, 'https://x');
+  assert.strictEqual(ch.config.extra, undefined);
+  assert.ok(ch.name.includes('企业微信'), '空名字应回落到类型名');
+  assert.strictEqual(Channels.isComplete(ch), true);
+
+  const tg = Channels.normalizeChannel({ type: 'telegram', name: 'tg', config: { token: 't' } });
+  assert.strictEqual(Channels.isComplete(tg), false);
+  assert.ok(/Chat ID/.test(Channels.validateList([tg])), '缺 Chat ID 应报出来');
+  assert.strictEqual(Channels.validateList([{ ...tg, enabled: false }]), '', '停用的渠道不校验必填');
+  assert.strictEqual(Channels.validateList([Channels.normalizeChannel({ type: 'bark', config: { url: 'https://b' } })]), '');
+  assert.ok(Channels.types().wecom && Channels.types().dingtalk && Channels.types().webhook, '类型表应包含各渠道');
+
+  const list = Channels.normalizeList([{ type: 'wecom', config: { webhook: 'https://a' } }, { type: 'wecom', config: { webhook: 'https://b' } }]);
+  assert.strictEqual(list.length, 2);
+  assert.notStrictEqual(list[0].id, list[1].id, '重复 id 应重新生成');
+});
+
+okAsync('各渠道请求格式：企微 / 钉钉加签 / 飞书签名 / Telegram / Bark / Server酱 / PushPlus / 自定义', async () => {
+  // 企业微信
+  let mock = fakeFetchSeq([{ status: 200, body: '{"errcode":0,"errmsg":"ok"}' }]);
+  await withFetch(mock, async () => {
+    const r = await Channels.sendOne(Channels.normalizeChannel({ type: 'wecom', config: { webhook: 'https://qy.example/send?key=k' } }), '掉线了', '实例 abc');
+    assert.strictEqual(r.ok, true);
+    assert.ok(mock.calls[0].url.startsWith('https://qy.example/send'));
+    const body = JSON.parse(mock.calls[0].body);
+    assert.strictEqual(body.msgtype, 'text');
+    assert.ok(body.text.content.includes('掉线了') && body.text.content.includes('实例 abc'));
+  });
+
+  // 钉钉：加签后 URL 带 timestamp + sign
+  mock = fakeFetchSeq([{ status: 200, body: '{"errcode":0}' }]);
+  await withFetch(mock, async () => {
+    const r = await Channels.sendOne(Channels.normalizeChannel({
+      type: 'dingtalk', config: { webhook: 'https://oapi.dingtalk.com/robot/send?access_token=t', secret: 'SECabc' },
+    }), 't', 'c');
+    assert.strictEqual(r.ok, true);
+    const u = new URL(mock.calls[0].url);
+    assert.ok(u.searchParams.get('timestamp'), '应带 timestamp');
+    assert.ok(u.searchParams.get('sign'), '应带 sign');
+    assert.strictEqual(u.searchParams.get('access_token'), 't');
+  });
+
+  // 飞书：body 带 timestamp + sign
+  mock = fakeFetchSeq([{ status: 200, body: '{"code":0,"msg":"success"}' }]);
+  await withFetch(mock, async () => {
+    const r = await Channels.sendOne(Channels.normalizeChannel({
+      type: 'feishu', config: { webhook: 'https://open.feishu.cn/open-apis/bot/v2/hook/x', secret: 'fs' },
+    }), 't', 'c');
+    assert.strictEqual(r.ok, true);
+    const body = JSON.parse(mock.calls[0].body);
+    assert.strictEqual(body.msg_type, 'text');
+    assert.ok(body.timestamp && body.sign);
+  });
+
+  // Telegram
+  mock = fakeFetchSeq([{ status: 200, body: '{"ok":true,"result":{}}' }]);
+  await withFetch(mock, async () => {
+    const r = await Channels.sendOne(Channels.normalizeChannel({ type: 'telegram', config: { token: '123:abc', chatId: '456' } }), 't', 'c');
+    assert.strictEqual(r.ok, true);
+    assert.ok(mock.calls[0].url.includes('/bot123:abc/sendMessage'), mock.calls[0].url);
+    assert.strictEqual(JSON.parse(mock.calls[0].body).chat_id, '456');
+  });
+
+  // Bark：去掉尾部斜杠再 POST
+  mock = fakeFetchSeq([{ status: 200, body: '{"code":200,"message":"success"}' }]);
+  await withFetch(mock, async () => {
+    const r = await Channels.sendOne(Channels.normalizeChannel({ type: 'bark', config: { url: 'https://api.day.app/key/' } }), 't', 'c');
+    assert.strictEqual(r.ok, true);
+    assert.strictEqual(mock.calls[0].url, 'https://api.day.app/key');
+    const body = JSON.parse(mock.calls[0].body);
+    assert.ok(body.title.includes('TeleAgent'));
+  });
+
+  // Server酱：表单
+  mock = fakeFetchSeq([{ status: 200, body: '{"code":0}' }]);
+  await withFetch(mock, async () => {
+    const r = await Channels.sendOne(Channels.normalizeChannel({ type: 'serverchan', config: { sendKey: 'SCTkey' } }), 't', 'c');
+    assert.strictEqual(r.ok, true);
+    assert.ok(mock.calls[0].url.includes('sctapi.ftqq.com/SCTkey.send'), mock.calls[0].url);
+    assert.ok(mock.calls[0].body.includes('title=') && mock.calls[0].body.includes('desp='));
+  });
+
+  // PushPlus
+  mock = fakeFetchSeq([{ status: 200, body: '{"code":200}' }]);
+  await withFetch(mock, async () => {
+    const r = await Channels.sendOne(Channels.normalizeChannel({ type: 'pushplus', config: { token: 'tk', topic: 'g' } }), 't', 'c');
+    assert.strictEqual(r.ok, true);
+    const body = JSON.parse(mock.calls[0].body);
+    assert.strictEqual(body.token, 'tk');
+    assert.strictEqual(body.topic, 'g');
+    assert.strictEqual(body.template, 'txt');
+  });
+
+  // 自定义 webhook：额外请求头 + 统一 JSON
+  mock = fakeFetchSeq([{ status: 200, body: 'ok' }]);
+  await withFetch(mock, async () => {
+    const r = await Channels.sendOne(Channels.normalizeChannel({
+      type: 'webhook', config: { url: 'https://hook.example/x', headers: '{"Authorization":"Bearer t"}' },
+    }), '标题', '正文');
+    assert.strictEqual(r.ok, true);
+    assert.strictEqual(mock.calls[0].opts.headers.Authorization, 'Bearer t');
+    const body = JSON.parse(mock.calls[0].body);
+    assert.strictEqual(body.title, '标题');
+    assert.strictEqual(body.content, '正文');
+    assert.strictEqual(body.source, 'teleagent-dashboard');
+  });
+});
+
+okAsync('渠道失败要给出可读原因（平台错误码 / HTTP 状态）', async () => {
+  let mock = fakeFetchSeq([{ status: 200, body: '{"errcode":93000,"errmsg":"invalid webhook url"}' }]);
+  await withFetch(mock, async () => {
+    const r = await Channels.sendOne(Channels.normalizeChannel({ type: 'wecom', config: { webhook: 'https://qy.example/x' } }), 't', 'c');
+    assert.strictEqual(r.ok, false);
+    assert.ok(/93000/.test(r.error) && /invalid webhook/.test(r.error), r.error);
+  });
+
+  mock = fakeFetchSeq([{ status: 500, body: 'oops' }]);
+  await withFetch(mock, async () => {
+    const r = await Channels.sendOne(Channels.normalizeChannel({ type: 'bark', config: { url: 'https://b' } }), 't', 'c');
+    assert.strictEqual(r.ok, false);
+    assert.ok(/HTTP 500/.test(r.error), r.error);
+  });
+
+  // 配置不完整时不发请求，直接报缺什么
+  mock = fakeFetchSeq([]);
+  await withFetch(mock, async () => {
+    const r = await Channels.sendOne(Channels.normalizeChannel({ type: 'telegram', config: { token: 't' } }), 't', 'c');
+    assert.strictEqual(r.ok, false);
+    assert.ok(/缺少 Chat ID/.test(r.error), r.error);
+    assert.strictEqual(mock.calls.length, 0);
+  });
+});
+
+okAsync('Notifier：多渠道并发，一个失败不影响其它', async () => {
+  const Notifier = require(path.join(ROOT, 'lib/notify'));
+  const n = new Notifier({
+    notify: { enabled: true, cooldownMin: 1, channels: [
+      { id: 'aaaa1111', type: 'wecom', name: '企微', config: { webhook: 'https://qy.example/x' } },
+      { id: 'bbbb2222', type: 'telegram', name: 'TG', config: { token: 't', chatId: '1' } },
+    ] },
+  }, logStub());
+  const mock = fakeFetchSeq([
+    { status: 200, body: '{"errcode":1,"errmsg":"bad"}' },
+    { status: 200, body: '{"ok":true}' },
+  ]);
+  await withFetch(mock, async () => {
+    const r = await n.send('掉线', '实例 1');
+    assert.strictEqual(r.ok, true, '有一个成功就算成功');
+    assert.strictEqual(r.results.length, 2);
+    assert.strictEqual(r.results.filter((x) => x.ok).length, 1);
+    assert.ok(/bad/.test(r.error), '失败原因要带出来');
+    assert.strictEqual(mock.calls.length, 2, '两个渠道都要发');
+  });
+});
+
+okAsync('Notifier：停用/不完整渠道不发；事件冷却生效', async () => {
+  const Notifier = require(path.join(ROOT, 'lib/notify'));
+  const n = new Notifier({
+    notify: { enabled: true, cooldownMin: 5, channels: [
+      { id: 'aaaa1111', type: 'wecom', name: '企微', config: { webhook: 'https://qy.example/x' } },
+      { id: 'bbbb2222', type: 'bark', name: '停用的', enabled: false, config: { url: 'https://b' } },
+      { id: 'cccc3333', type: 'telegram', name: '没填完', config: { token: 't' } },
+    ] },
+  }, logStub());
+  const mock = fakeFetchSeq([{ status: 200, body: '{"errcode":0}' }]);
+  await withFetch(mock, async () => {
+    const r = await n.event('down', '掉线', 'c', 5);
+    assert.strictEqual(r.ok, true);
+    assert.strictEqual(mock.calls.length, 1, '只应发给启用的那个完整渠道');
+    const again = await n.event('down', '掉线', 'c', 5);
+    assert.strictEqual(again.throttled, true);
+    assert.strictEqual(mock.calls.length, 1, '冷却期内不重复发');
+  });
+
+  // 全部停用 / 关闭通知 → 不发请求
+  const off = new Notifier({ notify: { enabled: false, channels: [{ type: 'wecom', config: { webhook: 'https://q' } }] } }, logStub());
+  const mock2 = fakeFetchSeq([]);
+  await withFetch(mock2, async () => {
+    const r = await off.send('t', 'c');
+    assert.strictEqual(r.ok, false);
+    assert.strictEqual(r.skipped, true);
+    assert.strictEqual(mock2.calls.length, 0);
+  });
+});
+
+ok('账号通知合并：自己的渠道优先，旧 webhook 兼容，空则跟随全局', () => {
+  const Accounts = require(path.join(ROOT, 'lib/accounts'));
+  const merge = Accounts.mergeNotify;
+  const g = { enabled: true, cooldownMin: 10, channels: [{ id: 'g1', type: 'wecom', name: '全局', config: { webhook: 'https://g' } }] };
+
+  let r = merge(g, {});
+  assert.strictEqual(r.channels.length, 1);
+  assert.strictEqual(r.channels[0].config.webhook, 'https://g');
+  assert.strictEqual(r.cooldownMin, 10);
+
+  r = merge(g, { channels: [{ id: 'a1', type: 'bark', name: '我的', config: { url: 'https://b' } }] });
+  assert.strictEqual(r.channels.length, 1);
+  assert.strictEqual(r.channels[0].type, 'bark', '账号自己的渠道应覆盖全局');
+
+  r = merge(g, { webhook: 'https://own' });
+  assert.strictEqual(r.channels.length, 1);
+  assert.strictEqual(r.channels[0].config.webhook, 'https://own', '旧版账号 webhook 应还能用');
+
+  r = merge(g, { channels: [], webhook: '' });
+  assert.strictEqual(r.channels[0].config.webhook, 'https://g', '账号没配渠道时跟随全局');
+
+  r = merge(g, { enabled: false });
+  assert.strictEqual(r.enabled, false);
+
+  r = merge({ wecomWebhook: 'https://legacy' }, {});
+  assert.strictEqual(r.channels[0].config.webhook, 'https://legacy', '全局旧字段也应能回落');
+});
+
+// ---------------- 7. 掉线时间线 ----------------
 console.log('掉线时间线');
 ok('间隔 / 恢复耗时 / 7 天分桶', () => {
   const Timeline = require(path.join(ROOT, 'lib/timeline'));

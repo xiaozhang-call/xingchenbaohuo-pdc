@@ -76,12 +76,36 @@ select{background:#0d1526;border:1px solid var(--line);color:var(--txt);border-r
 .accrow .nm small{display:block;color:#5b6f8f;font-size:10px;margin-top:2px}
 .accrow .x{font-size:11px;color:#7f8ea8;padding:2px 6px;border-radius:6px;border:1px solid var(--line)}
 .accrow .x:hover{color:var(--err);border-color:var(--err)}
+.topbar{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.who{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--sub);flex-wrap:wrap}
+.usrow{display:flex;align-items:center;gap:8px;padding:7px 9px;border:1px solid var(--line);border-radius:9px;background:var(--card2);margin-top:6px;flex-wrap:wrap}
+.usrow .nm{flex:1;min-width:130px;font-size:13px}
+.usrow .nm small{display:block;color:#5b6f8f;font-size:10px}
+.usrow .ops{display:flex;gap:6px;flex-wrap:wrap}
+.btn.sm{padding:3px 9px;font-size:11px}
+.chbox{border:1px solid var(--line);border-radius:9px;background:var(--card2);padding:8px;margin-top:6px}
+.chhead{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.chhead .inp{width:110px;margin:0}
+.chen{font-size:11px;color:var(--sub);display:flex;align-items:center;gap:3px;white-space:nowrap}
+.chfields{margin-top:6px;display:flex;flex-direction:column;gap:4px}
+.chrow{display:flex;flex-direction:column;gap:2px}
+.chrow label{font-size:11px;color:var(--sub)}
+.chrow .inp{margin:0}
 </style>
 </head>
 <body>
 <div class="wrap">
-  <h1><span class="dot"></span>TeleAgent 保活控制台</h1>
-  <div class="sub">会话心跳 · 每日积分 · 电源管理 · 机器状态</div>
+  <div class="topbar">
+    <div>
+      <h1><span class="dot"></span>TeleAgent 保活控制台</h1>
+      <div class="sub">会话心跳 · 每日积分 · 电源管理 · 机器状态</div>
+    </div>
+    <div class="who">
+      <span>当前用户</span><b id="me-name" style="color:var(--txt)">--</b>
+      <span id="me-role" class="pill p-off">--</span>
+      <button class="btn sm" id="btn-logout" style="display:none">退出登录</button>
+    </div>
+  </div>
 
   <div class="grid">
     <!-- 实例保活 -->
@@ -179,9 +203,56 @@ select{background:#0d1526;border:1px solid var(--line);color:var(--txt);border-r
       <div class="sub" style="margin-top:6px">本卡片为工具所在机器（部署机）自身状态；云电脑状态看「实例保活」卡片</div>
     </div>
 
+    <!-- 推送渠道（仅管理员可见） -->
+    <div class="card" id="notify-card" style="display:none">
+      <h2>🔔 推送渠道 <span id="nt-pill" class="pill p-off">--</span></h2>
+      <div class="sub" style="margin:4px 0 8px">掉线、积分、重启这些事件会推给所有启用的渠道，可以同时配多个。</div>
+      <div class="planrow">
+        <label class="chen"><input type="checkbox" id="nt-enabled"> 启用通知</label>
+        <label class="chen">同事件冷却 <input type="number" id="nt-cooldown" min="1" max="1440" style="width:70px"> 分钟</label>
+      </div>
+      <div id="g-channels"></div>
+      <div class="actions">
+        <button class="btn" id="g-add">+ 添加渠道</button>
+        <button class="btn primary" id="g-save">保存全部</button>
+        <button class="btn" id="g-test">测试全部</button>
+      </div>
+    </div>
+
+    <!-- 用户管理（仅管理员可见） -->
+    <div class="card" id="users-card" style="display:none">
+      <h2>👤 用户管理 <span id="us-pill" class="pill p-off">--</span></h2>
+      <div class="sub" style="margin:6px 0">管理员能看全部账号；普通用户登录后只能看到、操作归自己的账号。</div>
+      <div id="us-list"></div>
+      <div class="planbox">
+        <label>新建用户</label>
+        <div class="planrow">
+          <input class="inp" id="us-name" placeholder="用户名" style="width:110px" autocomplete="off">
+          <input class="inp" id="us-pass" type="password" placeholder="初始密码 ≥6 位" style="width:130px" autocomplete="new-password">
+          <select id="us-role">
+            <option value="user">普通用户</option>
+            <option value="admin">管理员</option>
+          </select>
+          <button class="btn primary" id="us-add">创建</button>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="btn" id="us-revoke">让所有人重新登录</button>
+      </div>
+    </div>
+
+    <!-- 修改自己的密码 -->
+    <div class="card" id="pwd-card" style="display:none">
+      <h2>🔒 修改我的密码</h2>
+      <input class="inp" id="pwd-old" type="password" placeholder="原密码" autocomplete="current-password">
+      <input class="inp" id="pwd-new" type="password" placeholder="新密码（至少 6 位）" autocomplete="new-password">
+      <div class="actions"><button class="btn primary" id="pwd-save">保存新密码</button></div>
+      <div class="sub" style="margin-top:6px">改完后其它设备上的旧会话会失效，当前浏览器不会掉线。</div>
+    </div>
+
     <!-- 账号池 -->
     <div class="card">
-      <h2>👥 账号池 <span id="acc-pill" class="pill p-off">--</span></h2>
+      <h2>👥 <span id="acc-title">账号池</span> <span id="acc-pill" class="pill p-off">--</span></h2>
       <div class="big" id="acc-summary">--</div>
       <div class="row" id="acc-alert-row" style="display:none"><span>异常</span><b id="acc-alert" style="color:var(--err)">--</b></div>
       <div class="actions">
@@ -196,12 +267,26 @@ select{background:#0d1526;border:1px solid var(--line);color:var(--txt);border-r
           <button class="btn" id="acc-rename-save">保存名字</button>
         </div>
       </div>
-      <div class="planbox">
-        <label>当前账号的通知 webhook（留空则用全局配置）</label>
+      <div class="planbox" id="acc-owner-box" style="display:none">
+        <label>当前账号归属（只有管理员能改）</label>
         <div class="planrow">
-          <input class="inp" id="acc-hook" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/..." style="width:100%">
-          <button class="btn" id="acc-hook-save">保存</button>
-          <button class="btn" id="acc-hook-test">测试</button>
+          <select id="acc-owner-set" style="flex:1;min-width:120px"></select>
+          <button class="btn" id="acc-owner-save">转移</button>
+        </div>
+      </div>
+      <div class="planbox">
+        <label>当前账号的通知（不配就跟随全局）</label>
+        <div class="planrow">
+          <select id="acc-notify-mode" style="flex:1;min-width:150px">
+            <option value="global">跟随全局渠道</option>
+            <option value="custom">只用这个账号自己的渠道</option>
+          </select>
+          <button class="btn" id="acc-notify-test">测试</button>
+        </div>
+        <div id="acc-channels" style="display:none;margin-top:6px"></div>
+        <div class="actions" id="acc-ch-actions" style="display:none">
+          <button class="btn" id="acc-ch-add">+ 添加渠道</button>
+          <button class="btn primary" id="acc-ch-save">保存</button>
         </div>
       </div>
       <div class="planbox">
@@ -210,6 +295,9 @@ select{background:#0d1526;border:1px solid var(--line);color:var(--txt);border-r
           <input class="inp" id="acc-name" placeholder="备注名" style="width:88px">
           <input class="inp" id="acc-user" placeholder="手机号/账号" style="width:120px">
           <input class="inp" id="acc-pass" type="password" placeholder="密码（可空）" style="width:110px">
+          <select id="acc-owner" style="display:none">
+            <option value="">归我自己</option>
+          </select>
           <button class="btn primary" id="acc-add">添加</button>
         </div>
       </div>
@@ -243,9 +331,6 @@ select{background:#0d1526;border:1px solid var(--line);color:var(--txt);border-r
     <div id="logs"></div>
   </div>
 
-  <div class="sub" style="margin-top:14px">
-    企微 webhook：<input type="text" id="cfg-webhook" placeholder="https://qyapi.weixin.qq.com/..." style="width:220px;background:#0d1526;border:1px solid var(--line);color:var(--txt);border-radius:6px;padding:4px 8px"> <button class="btn" id="cfg-notify-save">保存通知</button>
-  </div>
 </div>
 
 <div class="modal" id="confirm">
@@ -263,6 +348,13 @@ select{background:#0d1526;border:1px solid var(--line);color:var(--txt);border-r
 <script>
 const $ = (id) => document.getElementById(id);
 let S = null;
+let ME = null;                 // 当前面板用户
+let USERS = [];                // 管理员可见的用户列表
+let CH_TYPES = null;           // 渠道类型元数据（label / 字段）
+let G_CH = [];                 // 全局渠道
+let A_ACC = '';                // 账号渠道编辑器当前对应的账号
+let A_MODE = 'global';         // 该账号：global 跟随全局 / custom 用自己的
+let A_CH = [];                 // 该账号的专属渠道
 let CUR = localStorage.getItem('ta_account') || '';
 // 所有账号相关请求自动带上 ?account=<当前选中>
 const withAcc = (url) => CUR ? url + (url.indexOf('?') >= 0 ? '&' : '?') + 'account=' + encodeURIComponent(CUR) : url;
@@ -270,6 +362,7 @@ const withAcc = (url) => CUR ? url + (url.indexOf('?') >= 0 ? '&' : '?') + 'acco
 async function poll() {
   try {
     const r = await fetch(withAcc('/api/status'));
+    if (r.status === 401) { location.href = '/login'; return; }
     S = await r.json();
     if (S && S.account && S.account.id !== CUR) { CUR = S.account.id; localStorage.setItem('ta_account', CUR); }
     render();
@@ -448,6 +541,7 @@ async function post(url, body) {
   const opt = { method: 'POST' };
   if (body) { opt.headers = { 'content-type': 'application/json' }; opt.body = JSON.stringify(body); }
   const r = await fetch(withAcc(url), opt);
+  if (r.status === 401) { location.href = '/login'; return {}; }
   return r.json().catch(() => ({}));
 }
 
@@ -505,13 +599,16 @@ async function apiRaw(method, url, body) {
   const opt = { method };
   if (body) { opt.headers = { 'content-type': 'application/json' }; opt.body = JSON.stringify(body); }
   const r = await fetch(url, opt);
+  if (r.status === 401) { location.href = '/login'; return {}; }
   return r.json().catch(() => ({}));
 }
 
 function renderAccounts() {
   const list = (S && S.accounts) || [];
+  $('acc-title').textContent = isAdmin() ? '账号池' : '我的账号';
   const online = list.filter((a) => a.state === 'online').length;
   const pill = $('acc-pill');
+  const admin = isAdmin();
   if (!list.length) { pill.className = 'pill p-off'; pill.textContent = '空'; }
   else if (online === list.length) { pill.className = 'pill p-ok'; pill.textContent = '全部在线'; }
   else { pill.className = 'pill p-warn'; pill.textContent = online + '/' + list.length + ' 在线'; }
@@ -525,13 +622,14 @@ function renderAccounts() {
   } else {
     alertRow.style.display = 'none';
   }
-  if (S && S.notify !== undefined) {
-    const hookEl = $('acc-hook');
-    if (document.activeElement !== hookEl) hookEl.value = (S.notify && S.notify.webhook) || '';
-  }
+  syncAccountNotify();
   if (S && S.account) {
     const nmEl = $('acc-rename');
     if (document.activeElement !== nmEl) nmEl.value = S.account.name || '';
+    if (isAdmin()) {
+      const os = $('acc-owner-set');
+      if (document.activeElement !== os) os.value = S.account.owner || '';
+    }
   }
   const box = $('acc-list');
   box.innerHTML = '';
@@ -545,7 +643,8 @@ function renderAccounts() {
     sm.textContent = (a.account_masked || '未登录')
       + (a.points != null ? ' · ' + a.points + ' 分' : '')
       + (a.today_down ? ' · 今日掉线 ' + a.today_down : '')
-      + (a.ok ? '' : ' · 无凭据');
+      + (a.ok ? '' : ' · 无凭据')
+      + (admin ? ' · 归属 ' + ownerNameById(a.owner) : '');
     nm.appendChild(sm);
     const st = document.createElement('span');
     const [cls, txt] = map[a.state] || ['p-off', a.state || '--'];
@@ -587,20 +686,14 @@ $('acc-rename-save').onclick = async () => {
   if (r.ok) { toast('已改名为 ' + name); poll(); }
   else toast('改名失败：' + (r.error || ''), false);
 };
-$('acc-hook-save').onclick = async () => {
+$('acc-owner-save').onclick = async () => {
   if (!CUR) return toast('先选一个账号', false);
-  const hook = $('acc-hook').value.trim();
-  const r = await apiRaw('PATCH', '/api/accounts/' + CUR, { notify: { webhook: hook, enabled: !!hook } });
-  toast(r.ok ? (hook ? '已保存该账号的通知' : '已清空该账号的通知') : '保存失败：' + (r.error || ''), !!r.ok);
-};
-$('acc-hook-test').onclick = async () => {
-  if (!CUR) return toast('先选一个账号', false);
-  const hook = $('acc-hook').value.trim();
-  // 先按输入框的内容保存，再发测试，避免“填了没保存”导致看起来没配置
-  const saved = await apiRaw('PATCH', '/api/accounts/' + CUR, { notify: { webhook: hook, enabled: !!hook } });
-  if (!saved.ok) return toast('保存失败：' + (saved.error || ''), false);
-  const r = await apiRaw('POST', '/api/accounts/' + CUR + '/notify/test');
-  toast(r.ok ? '测试通知已发送' : '发送失败：' + (r.error || ''), !!r.ok);
+  if (!isAdmin()) return toast('只有管理员能转移账号归属', false);
+  const owner = $('acc-owner-set').value;
+  const r = await apiRaw('PATCH', '/api/accounts/' + CUR, { owner });
+  toast(r.ok ? ('已把该账号转给 ' + (owner ? ownerNameById(owner) : '未分配')) : '转移失败：' + (r.error || ''), !!r.ok);
+  poll();
+  loadUsers();
 };
 
 $('acc-add').onclick = async () => {
@@ -610,7 +703,9 @@ $('acc-add').onclick = async () => {
   if (!account) return toast('先填手机号 / 账号', false);
   const btn = $('acc-add');
   btn.disabled = true; btn.textContent = password ? '添加并登录…' : '添加…';
-  const r = await apiRaw('POST', '/api/accounts', { name, account, password });
+  const body = { name, account, password };
+  if (isAdmin() && $('acc-owner').value) body.owner = $('acc-owner').value;
+  const r = await apiRaw('POST', '/api/accounts', body);
   btn.disabled = false; btn.textContent = '添加';
   if (!r.ok) return toast('添加失败：' + (r.error || ''), false);
   CUR = r.account.id; localStorage.setItem('ta_account', CUR);
@@ -689,17 +784,444 @@ $('pt-time-save').onclick = async () => {
   toast(j.ok ? `✅ 每日领取时间已保存：${t}` : '保存失败：' + (j.error || ''), !!j.ok);
   poll();
 };
-$('cfg-notify-save').onclick = async () => {
-  const hook = $('cfg-webhook').value.trim();
-  const r = await fetch('/api/notify', { method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ enabled: !!hook, wecomWebhook: hook }) });
-  if (r.ok && hook) {
-    const t = await post('/api/notify/test');
-    toast(t.ok ? '✅ 已保存并推送测试消息' : '已保存但测试推送失败：' + (t.error || ''), !!t.ok);
-  } else {
-    toast(r.ok ? '已清空通知配置' : '保存失败', !!r.ok);
+
+// ---------- 推送渠道（全局 + 账号专属） ----------
+async function ensureTypes() {
+  if (CH_TYPES) return CH_TYPES;
+  try {
+    const r = await fetch('/api/notify/types');
+    const j = await r.json().catch(() => ({}));
+    CH_TYPES = j.types || {};
+  } catch { CH_TYPES = {}; }
+  return CH_TYPES;
+}
+
+function chTypeLabel(type) {
+  return (CH_TYPES && CH_TYPES[type] && CH_TYPES[type].label) || type;
+}
+
+function cloneChannel(ch) {
+  return {
+    id: ch.id || '',
+    type: ch.type,
+    name: ch.name || chTypeLabel(ch.type),
+    enabled: ch.enabled !== false,
+    config: Object.assign({}, ch.config || {}),
+  };
+}
+
+function renderChannelEditor(container, list, opts) {
+  container.innerHTML = '';
+  if (!CH_TYPES) { container.innerHTML = '<div class="sub" style="font-size:11px">加载渠道类型…</div>'; return; }
+  if (!list.length) {
+    container.innerHTML = '<div class="sub" style="padding:2px 0;font-size:11px">还没有渠道，点「添加渠道」</div>';
+    return;
   }
+  for (const ch of list) container.appendChild(channelCard(ch, list, container, opts));
+}
+
+function channelCard(ch, list, container, opts) {
+  const meta = CH_TYPES[ch.type] || { label: ch.type, fields: [] };
+  const box = document.createElement('div'); box.className = 'chbox';
+  const head = document.createElement('div'); head.className = 'chhead';
+
+  const sel = document.createElement('select');
+  Object.keys(CH_TYPES).forEach((k) => {
+    const o = document.createElement('option'); o.value = k; o.textContent = CH_TYPES[k].label; sel.appendChild(o);
+  });
+  sel.value = ch.type;
+  sel.onchange = () => {
+    const oldLabel = chTypeLabel(ch.type);
+    ch.type = sel.value;
+    ch.config = {};
+    if (!ch.name || ch.name === oldLabel) ch.name = chTypeLabel(ch.type);
+    renderChannelEditor(container, list, opts);
+  };
+  head.appendChild(sel);
+
+  const nm = document.createElement('input');
+  nm.className = 'inp'; nm.placeholder = '备注名'; nm.value = ch.name || '';
+  nm.oninput = () => { ch.name = nm.value; };
+  head.appendChild(nm);
+
+  const en = document.createElement('label'); en.className = 'chen';
+  const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = ch.enabled !== false;
+  cb.onchange = () => { ch.enabled = cb.checked; };
+  en.appendChild(cb); en.appendChild(document.createTextNode('启用'));
+  head.appendChild(en);
+
+  const test = document.createElement('button'); test.className = 'btn sm'; test.textContent = '测试';
+  test.onclick = () => opts.onTest(ch);
+  head.appendChild(test);
+
+  const del = document.createElement('button'); del.className = 'btn sm danger'; del.textContent = '删除';
+  del.onclick = () => {
+    const i = list.indexOf(ch);
+    if (i >= 0) list.splice(i, 1);
+    renderChannelEditor(container, list, opts);
+  };
+  head.appendChild(del);
+  box.appendChild(head);
+
+  if ((meta.fields || []).length) {
+    const fields = document.createElement('div'); fields.className = 'chfields';
+    for (const f of meta.fields) {
+      const row = document.createElement('div'); row.className = 'chrow';
+      const lab = document.createElement('label');
+      lab.textContent = f.label + (f.required ? ' *' : '');
+      const inp = document.createElement('input');
+      inp.className = 'inp';
+      inp.type = f.sensitive ? 'password' : 'text';
+      inp.value = (ch.config && ch.config[f.key]) || '';
+      inp.placeholder = f.placeholder || '';
+      inp.oninput = () => { ch.config = ch.config || {}; ch.config[f.key] = inp.value; };
+      row.appendChild(lab); row.appendChild(inp);
+      fields.appendChild(row);
+    }
+    box.appendChild(fields);
+  }
+  if (meta.hint) {
+    const h = document.createElement('div');
+    h.className = 'sub'; h.style.fontSize = '11px'; h.style.marginTop = '4px';
+    h.textContent = meta.hint;
+    box.appendChild(h);
+  }
+  return box;
+}
+
+function addChannelTo(list) {
+  const keys = Object.keys(CH_TYPES || {});
+  if (!keys.length) return;
+  const type = CH_TYPES.wecom ? 'wecom' : keys[0];
+  list.push({ id: '', type, name: chTypeLabel(type), enabled: true, config: {} });
+}
+
+function testResultText(r) {
+  const results = (r && r.results) || [];
+  if (r && r.ok) return '✅ 测试推送成功（' + results.filter((x) => x.ok).length + '/' + results.length + '）';
+  const bad = results.filter((x) => !x.ok);
+  const detail = bad.length
+    ? bad.slice(0, 2).map((x) => ((x.channel && x.channel.name) ? x.channel.name + '：' : '') + (x.error || '失败')).join('；')
+    : ((r && r.error) || '未知错误');
+  return '测试失败：' + detail;
+}
+
+// ---- 全局渠道 ----
+async function loadGlobalNotify() {
+  await ensureTypes();
+  try {
+    const r = await fetch('/api/notify');
+    if (!r.ok) return;
+    const j = await r.json();
+    const n = j.notify || {};
+    $('nt-enabled').checked = n.enabled !== false;
+    $('nt-cooldown').value = n.cooldownMin || 30;
+    G_CH = (n.channels || []).map(cloneChannel);
+    renderChannelEditor($('g-channels'), G_CH, { onTest: testGlobalChannel });
+    updateGlobalPill();
+  } catch { /* 静默 */ }
+}
+
+function updateGlobalPill() {
+  const on = $('nt-enabled').checked;
+  const n = G_CH.filter((c) => c.enabled !== false).length;
+  const pill = $('nt-pill');
+  if (!on) { pill.className = 'pill p-off'; pill.textContent = '已关闭'; }
+  else if (!n) { pill.className = 'pill p-warn'; pill.textContent = '没有渠道'; }
+  else { pill.className = 'pill p-ok'; pill.textContent = n + ' 个渠道'; }
+}
+
+async function saveGlobalNotify(silent) {
+  const r = await apiRaw('POST', '/api/notify', {
+    enabled: $('nt-enabled').checked,
+    cooldownMin: parseInt($('nt-cooldown').value, 10) || 30,
+    channels: G_CH,
+  });
+  if (!r.ok) { if (!silent) toast('保存失败：' + (r.error || ''), false); return r; }
+  const n = r.notify || {};
+  $('nt-enabled').checked = n.enabled !== false;
+  $('nt-cooldown').value = n.cooldownMin || 30;
+  G_CH = (n.channels || []).map(cloneChannel);
+  renderChannelEditor($('g-channels'), G_CH, { onTest: testGlobalChannel });
+  updateGlobalPill();
+  if (!silent) toast('✅ 已保存推送渠道');
+  return r;
+}
+
+async function testGlobalChannel(ch) {
+  toast('正在测试推送…');
+  const r = await apiRaw('POST', '/api/notify/test', { channel: ch });
+  toast(testResultText(r), !!r.ok);
+}
+
+$('g-add').onclick = async () => {
+  await ensureTypes();
+  addChannelTo(G_CH);
+  renderChannelEditor($('g-channels'), G_CH, { onTest: testGlobalChannel });
 };
+$('g-save').onclick = () => saveGlobalNotify(false);
+$('g-test').onclick = async () => {
+  const saved = await saveGlobalNotify(true);
+  if (!saved || !saved.ok) return toast('保存失败：' + ((saved && saved.error) || '先修正渠道配置'), false);
+  toast('正在测试全部渠道…');
+  const r = await apiRaw('POST', '/api/notify/test');
+  toast(testResultText(r), !!r.ok);
+};
+$('nt-enabled').onchange = updateGlobalPill;
+
+// ---- 账号专属渠道 ----
+function syncAccountNotify() {
+  const modeEl = $('acc-notify-mode');
+  if (!S || !S.account) {
+    modeEl.disabled = true;
+    $('acc-channels').style.display = 'none';
+    $('acc-ch-actions').style.display = 'none';
+    return;
+  }
+  modeEl.disabled = false;
+  if (A_ACC === S.account.id) return;
+  A_ACC = S.account.id;
+  const n = S.notify || {};
+  const chs = (n.channels || []).map(cloneChannel);
+  const legacy = (!chs.length && n.webhook)
+    ? [{ id: '', type: 'wecom', name: '企业微信机器人', enabled: true, config: { webhook: n.webhook } }]
+    : [];
+  A_CH = chs.length ? chs : legacy;
+  A_MODE = A_CH.length ? 'custom' : 'global';
+  modeEl.value = A_MODE;
+  renderAccountChannels();
+}
+
+function renderAccountChannels() {
+  const custom = A_MODE === 'custom';
+  $('acc-channels').style.display = custom ? '' : 'none';
+  $('acc-ch-actions').style.display = custom ? '' : 'none';
+  $('acc-notify-mode').value = A_MODE;
+  if (custom) renderChannelEditor($('acc-channels'), A_CH, { onTest: testAccountChannel });
+}
+
+async function saveAccountChannels(silent) {
+  if (!CUR) { if (!silent) toast('先选一个账号', false); return { ok: false, error: '先选一个账号' }; }
+  const channels = A_MODE === 'custom' ? A_CH : [];
+  const r = await apiRaw('PATCH', '/api/accounts/' + CUR, { notify: { enabled: true, channels, webhook: '' } });
+  if (!r.ok) { if (!silent) toast('保存失败：' + (r.error || ''), false); return r; }
+  if (!silent) toast(A_MODE === 'custom' ? '✅ 已保存该账号的专属渠道' : '已改为跟随全局渠道');
+  A_ACC = ''; // 让下一轮 poll 用服务端归一化后的数据重新渲染
+  poll();
+  return r;
+}
+
+async function testAccountChannel(ch) {
+  if (!CUR) return toast('先选一个账号', false);
+  toast('正在测试推送…');
+  const r = await apiRaw('POST', '/api/accounts/' + CUR + '/notify/test', ch ? { channel: ch } : {});
+  toast(testResultText(r), !!r.ok);
+}
+
+$('acc-notify-mode').onchange = async () => {
+  A_MODE = $('acc-notify-mode').value;
+  if (A_MODE === 'custom') await ensureTypes();
+  renderAccountChannels();
+};
+$('acc-ch-add').onclick = async () => {
+  await ensureTypes();
+  addChannelTo(A_CH);
+  renderAccountChannels();
+};
+$('acc-ch-save').onclick = () => saveAccountChannels(false);
+$('acc-notify-test').onclick = async () => {
+  if (!CUR) return toast('先选一个账号', false);
+  if (A_MODE === 'custom') {
+    const saved = await saveAccountChannels(true);
+    if (!saved || !saved.ok) return toast('保存失败：' + ((saved && saved.error) || ''), false);
+  }
+  await testAccountChannel(null);
+};
+
+// ---------- 多用户：当前用户 / 用户管理 ----------
+function isAdmin() { return !!ME && ME.role === 'admin'; }
+
+function ownerNameById(id) {
+  if (!id) return '未分配';
+  const u = USERS.find((x) => x.id === id);
+  return u ? u.username : '已删除用户';
+}
+
+async function boot() {
+  try {
+    const r = await fetch('/api/panel/me');
+    if (r.status === 401) { location.href = '/login'; return; }
+    const j = await r.json();
+    ME = j.user || { username: 'local', displayName: '本机模式', role: 'admin', local: true };
+  } catch {
+    ME = { username: 'local', displayName: '本机模式', role: 'admin', local: true };
+  }
+  applyMe();
+  await ensureTypes();
+  renderAccountChannels(); // 状态先到时可能还没拿到渠道类型，这里补一次渲染
+  if (isAdmin()) {
+    loadUsers();
+    loadGlobalNotify();
+  }
+}
+
+function applyMe() {
+  $('me-name').textContent = ME.displayName || ME.username || '--';
+  const rp = $('me-role');
+  if (ME.local) { rp.className = 'pill p-off'; rp.textContent = '本机模式'; }
+  else if (ME.role === 'admin') { rp.className = 'pill p-ok'; rp.textContent = '管理员'; }
+  else { rp.className = 'pill p-warn'; rp.textContent = '普通用户'; }
+  const adminUi = isAdmin() && !ME.local;
+  $('users-card').style.display = adminUi ? '' : 'none';
+  $('acc-owner').style.display = adminUi ? '' : 'none';
+  $('acc-owner-box').style.display = adminUi ? '' : 'none';
+  $('notify-card').style.display = adminUi ? '' : 'none';
+  $('btn-logout').style.display = ME.local ? 'none' : '';
+  $('pwd-card').style.display = ME.local ? 'none' : '';
+}
+
+async function loadUsers() {
+  try {
+    const r = await fetch('/api/users');
+    if (!r.ok) return;
+    const j = await r.json();
+    USERS = j.users || [];
+    renderUsers();
+    fillOwnerSelect();
+    renderAccounts();
+  } catch { /* 静默，下一轮再试 */ }
+}
+
+function fillOwnerSelect() {
+  const sel = $('acc-owner');
+  const cur = sel.value;
+  sel.innerHTML = '<option value="">归我自己</option>';
+  for (const u of USERS) {
+    if (!u.enabled) continue;
+    const o = document.createElement('option');
+    o.value = u.id;
+    o.textContent = u.username;
+    sel.appendChild(o);
+  }
+  if (cur && USERS.some((u) => u.id === cur)) sel.value = cur;
+
+  // 「当前账号归属」下拉：没有归属的账号显示「未分配」
+  const set = $('acc-owner-set');
+  const keep = set.value;
+  set.innerHTML = '<option value="">未分配</option>';
+  for (const u of USERS) {
+    const o = document.createElement('option');
+    o.value = u.id;
+    o.textContent = u.username + (u.enabled ? '' : '（停用）');
+    set.appendChild(o);
+  }
+  if (keep && USERS.some((u) => u.id === keep)) set.value = keep;
+}
+
+function renderUsers() {
+  const box = $('us-list');
+  box.innerHTML = '';
+  const pill = $('us-pill');
+  pill.className = 'pill p-ok';
+  pill.textContent = USERS.length + ' 个用户';
+  if (!USERS.length) {
+    box.innerHTML = '<div class="sub">还没有用户</div>';
+    return;
+  }
+  const meId = ME && ME.id;
+  for (const u of USERS) {
+    const row = document.createElement('div'); row.className = 'usrow';
+    const nm = document.createElement('div'); nm.className = 'nm';
+    nm.textContent = u.username + (u.id === meId ? '（我）' : '');
+    const sm = document.createElement('small');
+    sm.textContent = (u.role === 'admin' ? '管理员' : '普通用户')
+      + ' · ' + u.accounts + ' 个账号'
+      + (u.lastLoginAt ? ' · 最近登录 ' + new Date(u.lastLoginAt).toLocaleString('zh-CN') : ' · 从未登录')
+      + (u.enabled ? '' : ' · 已停用');
+    nm.appendChild(sm);
+    row.appendChild(nm);
+
+    const role = document.createElement('select');
+    role.innerHTML = '<option value="user">普通用户</option><option value="admin">管理员</option>';
+    role.value = u.role;
+    role.disabled = u.id === meId;
+    role.onchange = async () => {
+      const r = await apiRaw('PATCH', '/api/users/' + u.id, { role: role.value });
+      toast(r.ok ? '已修改角色' : '改角色失败：' + (r.error || ''), !!r.ok);
+      loadUsers();
+    };
+    row.appendChild(role);
+
+    const ops = document.createElement('div'); ops.className = 'ops';
+    const pw = document.createElement('button'); pw.className = 'btn sm'; pw.textContent = '重置密码';
+    pw.onclick = async () => {
+      const np = prompt('给 ' + u.username + ' 设置新密码（至少 6 位）');
+      if (!np) return;
+      const r = await apiRaw('PATCH', '/api/users/' + u.id, { password: np });
+      toast(r.ok ? '密码已重置，该用户旧会话已失效' : '重置失败：' + (r.error || ''), !!r.ok);
+    };
+    const tg = document.createElement('button'); tg.className = 'btn sm'; tg.textContent = u.enabled ? '停用' : '启用';
+    tg.disabled = u.id === meId;
+    tg.onclick = async () => {
+      const r = await apiRaw('PATCH', '/api/users/' + u.id, { enabled: !u.enabled });
+      toast(r.ok ? (u.enabled ? '已停用，该用户立即被踢下线' : '已启用') : '操作失败：' + (r.error || ''), !!r.ok);
+      loadUsers();
+    };
+    const del = document.createElement('button'); del.className = 'btn sm danger'; del.textContent = '删除';
+    del.disabled = u.id === meId;
+    del.onclick = () => {
+      const n = u.accounts || 0;
+      confirmBox('删除用户',
+        '删除「' + u.username + '」' + (n ? `，TA 名下的 ${n} 个账号会转到你名下（凭据不丢）` : '') + '。确定继续？',
+        async () => {
+          const r = await apiRaw('DELETE', '/api/users/' + u.id + (n ? '?transfer=1' : ''));
+          toast(r.ok ? '已删除用户' : '删除失败：' + (r.error || ''), !!r.ok);
+          loadUsers();
+        });
+    };
+    ops.appendChild(pw); ops.appendChild(tg); ops.appendChild(del);
+    row.appendChild(ops);
+    box.appendChild(row);
+  }
+}
+
+$('btn-logout').onclick = () => confirmBox('退出登录', '退出当前面板账号，云电脑保活不受影响。确定？', async () => {
+  await post('/api/panel/logout');
+  location.href = '/login';
+});
+
+$('pwd-save').onclick = async () => {
+  const oldPw = $('pwd-old').value;
+  const np = $('pwd-new').value;
+  if (!oldPw || !np) return toast('原密码和新密码都要填', false);
+  if (np.length < 6) return toast('新密码至少 6 位', false);
+  const r = await post('/api/panel/password', { old_password: oldPw, new_password: np });
+  if (r.ok) { $('pwd-old').value = ''; $('pwd-new').value = ''; toast('✅ 密码已更新'); }
+  else toast('改密码失败：' + (r.error || '未知'), false);
+};
+
+$('us-add').onclick = async () => {
+  const username = $('us-name').value.trim();
+  const password = $('us-pass').value;
+  const role = $('us-role').value;
+  if (!/^[A-Za-z0-9_.@-]{2,32}$/.test(username)) return toast('用户名 2-32 位，只能字母、数字和 _ . @ -', false);
+  if (password.length < 6) return toast('密码至少 6 位', false);
+  const r = await apiRaw('POST', '/api/users', { username, password, role });
+  if (!r.ok) return toast('创建失败：' + (r.error || ''), false);
+  $('us-name').value = ''; $('us-pass').value = '';
+  toast('✅ 用户 ' + username + ' 已创建，可以把账号归到 TA 名下');
+  loadUsers();
+};
+
+$('us-revoke').onclick = () => confirmBox('让所有人重新登录',
+  '会让所有面板会话立即失效（包括其它设备上的你）。当前浏览器会自动续一张新 Cookie，不用重新登录。确定？',
+  async () => {
+    const r = await apiRaw('POST', '/api/panel/revoke-all');
+    toast(r.ok ? '已让所有旧会话失效' : '操作失败：' + (r.error || ''), !!r.ok);
+    loadUsers();
+  });
+
+boot();
 </script>
 </body>
 </html>
