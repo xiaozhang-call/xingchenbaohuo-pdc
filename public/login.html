@@ -14,7 +14,7 @@ body{background:var(--bg);color:var(--txt);font:14px/1.6 "Segoe UI","Microsoft Y
   min-height:100vh;display:flex;align-items:center;justify-content:center;
   background-image:radial-gradient(1200px 600px at 70% -10%,rgba(37,99,235,.16),transparent),
     radial-gradient(900px 500px at -10% 110%,rgba(34,211,238,.10),transparent)}
-.box{width:340px;background:var(--card);border:1px solid var(--line);border-radius:14px;
+.box{width:348px;background:var(--card);border:1px solid var(--line);border-radius:14px;
   padding:26px 24px;box-shadow:0 20px 60px rgba(0,0,0,.45)}
 .logo{display:flex;align-items:center;gap:10px;margin-bottom:6px}
 .logo .dot{width:10px;height:10px;border-radius:50%;background:var(--ok);box-shadow:0 0 12px var(--ok)}
@@ -24,12 +24,18 @@ label{display:block;color:var(--sub);font-size:12px;margin:10px 0 4px}
 input{width:100%;background:#0d1526;border:1px solid var(--line);color:var(--txt);
   border-radius:8px;padding:9px 12px;font-size:14px;outline:none;transition:border-color .15s}
 input:focus{border-color:var(--blue2)}
+input:disabled{opacity:.55;cursor:not-allowed}
 button{width:100%;margin-top:18px;background:var(--blue);border:1px solid var(--blue2);color:#fff;
   border-radius:8px;padding:10px 0;font-size:14px;font-weight:600;cursor:pointer;transition:background .15s}
 button:hover{background:var(--blue2)}
 button:disabled{opacity:.55;cursor:wait}
 .err{display:none;margin-top:12px;background:rgba(248,113,113,.12);border:1px solid rgba(248,113,113,.35);
   color:var(--err);border-radius:8px;padding:8px 12px;font-size:13px}
+.alt{display:none;justify-content:center;gap:6px;margin-top:15px;color:var(--sub);font-size:12px}
+.alt a{color:var(--cyan);text-decoration:none}
+.alt a:hover{text-decoration:underline}
+.notice{margin-top:14px;background:rgba(251,191,36,.10);border:1px solid rgba(251,191,36,.3);
+  color:#fbbf24;border-radius:8px;padding:8px 12px;font-size:12px;line-height:1.7}
 .shake{animation:shake .35s}
 @keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
 .foot{margin-top:16px;color:var(--sub);font-size:11px;text-align:center;line-height:1.8}
@@ -42,15 +48,23 @@ hr{border:none;border-top:1px dashed var(--line);margin:14px 0}
 <body>
 <div class="box" id="box">
   <div class="logo"><span class="dot"></span><h1>TeleAgent 保活控制台</h1></div>
-  <div class="tag">面板登录 · 用户名和密码由管理员分配（只能管理自己的账号）</div>
+  <div class="tag" id="tag">面板登录 · 用户名和密码由管理员分配（只能管理自己的账号）</div>
   <form id="f" autocomplete="on">
     <label for="u">用户名</label>
     <input id="u" name="u" autocomplete="username" required>
     <label for="p">密码</label>
     <input id="p" type="password" name="p" autocomplete="current-password" required>
+    <div id="confirm-wrap" style="display:none">
+      <label for="p2">确认密码</label>
+      <input id="p2" type="password" name="p2" autocomplete="new-password">
+    </div>
     <button type="submit" id="go">登录</button>
     <div class="err" id="err"></div>
   </form>
+  <div class="alt" id="alt">
+    <span id="alt-text">还没有账号？</span><a href="/register" id="alt-link">注册</a>
+  </div>
+  <div class="notice" id="notice" style="display:none">注册暂未开放，请联系管理员。</div>
   <div id="hint" style="display:none">
     <hr>
     <div class="cred"><span>用户名</span><b id="hu">admin</b></div>
@@ -58,44 +72,121 @@ hr{border:none;border-top:1px dashed var(--line);margin:14px 0}
   </div>
 </div>
 <script>
-// 会话 Cookie 登录：POST 账号密码 → 服务端签发 HttpOnly Cookie → 跳转首页
-async function login(u, p) {
-  const r = await fetch('/api/panel/login', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ user: u, password: p }),
-  });
-  return r;
+// 登录 / 注册共用一页：/login 是登录，/register 是注册。
+// 注册开关由管理员控制，页面先查询公开状态，再决定是否显示注册入口。
+const IS_REGISTER = /\/register(?:\.html)?$/.test(location.pathname);
+const USERNAME_RE = /^[A-Za-z0-9_.@-]{2,32}$/;
+const $ = (id) => document.getElementById(id);
+let registrationEnabled = false;
+
+function applyMode() {
+  document.title = (IS_REGISTER ? '注册' : '登录') + ' · TeleAgent 保活控制台';
+  $('tag').textContent = IS_REGISTER
+    ? '注册新账号 · 注册后可以管理自己的云电脑账号'
+    : '面板登录 · 用户名和密码由管理员分配（只能管理自己的账号）';
+  $('confirm-wrap').style.display = IS_REGISTER ? '' : 'none';
+  $('p2').required = IS_REGISTER;
+  $('p').autocomplete = IS_REGISTER ? 'new-password' : 'current-password';
+  $('go').textContent = IS_REGISTER ? '注册' : '登录';
+  if (IS_REGISTER) {
+    $('alt-text').textContent = '已有账号？';
+    $('alt-link').href = '/login';
+    $('alt-link').textContent = '去登录';
+    $('alt').style.display = 'flex';
+    $('go').disabled = true;
+    $('go').textContent = '检查中…';
+  }
 }
-const f = document.getElementById('f');
-f.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const u = document.getElementById('u').value.trim();
-  const p = document.getElementById('p').value;
-  if (!u || !p) return;
-  const go = document.getElementById('go');
-  go.disabled = true; go.textContent = '验证中…';
-  const err = document.getElementById('err');
-  err.style.display = 'none';
+
+function renderRegistration() {
+  if (!IS_REGISTER) {
+    $('alt').style.display = registrationEnabled ? 'flex' : 'none';
+    return;
+  }
+  $('alt').style.display = 'flex';
+  const notice = $('notice');
+  const inputs = $('f').querySelectorAll('input');
+  if (!registrationEnabled) {
+    notice.style.display = 'block';
+    inputs.forEach((el) => { el.disabled = true; });
+    $('go').disabled = true;
+    $('go').textContent = '注册暂未开放';
+    return;
+  }
+  notice.style.display = 'none';
+  inputs.forEach((el) => { el.disabled = false; });
+  $('go').disabled = false;
+  $('go').textContent = '注册';
+}
+
+async function loadRegistration() {
   try {
-    const r = await login(u, p);
+    const r = await fetch('/api/panel/registration');
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+    registrationEnabled = !!j.enabled;
+  } catch {
+    // 查不到开关就按关闭处理，避免页面误以为开放注册
+    registrationEnabled = false;
+  }
+  renderRegistration();
+}
+
+function showError(msg) {
+  const err = $('err');
+  err.textContent = msg;
+  err.style.display = 'block';
+  $('box').classList.add('shake');
+  setTimeout(() => $('box').classList.remove('shake'), 400);
+}
+
+$('f').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (IS_REGISTER && !registrationEnabled) return;
+  const u = $('u').value.trim();
+  const p = $('p').value;
+  const p2 = $('p2').value;
+  if (!u || !p) return;
+  if (IS_REGISTER) {
+    if (!USERNAME_RE.test(u)) return showError('用户名 2-32 位，只能字母、数字和 _ . @ -');
+    if (p.length < 6) return showError('密码至少 6 位');
+    if (p.length > 200) return showError('密码太长了');
+    if (p !== p2) return showError('两次输入的密码不一致');
+  }
+  const go = $('go');
+  go.disabled = true;
+  go.textContent = IS_REGISTER ? '注册中…' : '验证中…';
+  $('err').style.display = 'none';
+  try {
+    const endpoint = IS_REGISTER ? '/api/panel/register' : '/api/panel/login';
+    const body = IS_REGISTER
+      ? { username: u, password: p }
+      : { user: u, password: p };
+    const r = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
     const j = await r.json().catch(() => ({}));
     if (r.ok) { location.href = '/'; return; }
-    err.textContent = j.error || (r.status === 401 ? '用户名或密码不对' : '服务异常（HTTP ' + r.status + '）');
-    err.style.display = 'block';
-    document.getElementById('box').classList.add('shake');
-    setTimeout(() => document.getElementById('box').classList.remove('shake'), 400);
+    showError(j.error || (IS_REGISTER
+      ? '注册失败（HTTP ' + r.status + '）'
+      : (r.status === 401 ? '用户名或密码不对' : '服务异常（HTTP ' + r.status + '）')));
   } catch (e2) {
-    err.textContent = '连接失败：' + e2.message;
-    err.style.display = 'block';
+    showError('连接失败：' + e2.message);
   }
-  document.getElementById('p').value = '';
-  go.disabled = false; go.textContent = '登录';
+  $('p').value = '';
+  $('p2').value = '';
+  go.disabled = false;
+  go.textContent = IS_REGISTER ? '注册' : '登录';
 });
-// 提示区：有 hint 查询参数时显示（用户名由服务端 302 时附带）
-if (location.search.includes('hint=1')) {
-  document.getElementById('hint').style.display = '';
-  document.getElementById('hu').textContent = new URLSearchParams(location.search).get('user') || 'admin';
+
+applyMode();
+loadRegistration();
+// 登录页有 hint 查询参数时显示（用户名由服务端 302 时附带）；注册页不显示
+if (!IS_REGISTER && location.search.includes('hint=1')) {
+  $('hint').style.display = '';
+  $('hu').textContent = new URLSearchParams(location.search).get('user') || 'admin';
 }
 </script>
 </body>

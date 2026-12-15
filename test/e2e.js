@@ -111,6 +111,44 @@ function stop(child) {
       assert.strictEqual(loginHtml.res.headers.get('referrer-policy'), 'no-referrer');
     });
 
+    const regPage = await hit(u('/register'));
+    const regState = await hit(u('/api/panel/registration'));
+    const reg = await hit(u('/api/panel/register'), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'selfreg', password: 'selfreg-pw', role: 'admin' }),
+    });
+    const regCookie = ((reg.res.headers.getSetCookie ? reg.res.headers.getSetCookie() : [])[0] || '').split(';')[0];
+    const regMe = await hit(u('/api/panel/me'), { headers: { cookie: regCookie } });
+    const regAccounts = await hit(u('/api/accounts'), { headers: { cookie: regCookie } });
+    ok('自助注册：默认开放，创建普通用户并自动登录，不能自选管理员', () => {
+      assert.strictEqual(regPage.res.status, 200);
+      assert.ok(regPage.text.includes('注册'));
+      assert.strictEqual(regState.res.status, 200);
+      assert.strictEqual(regState.json.enabled, true);
+      assert.strictEqual(reg.res.status, 200, reg.text);
+      assert.strictEqual(reg.json.user.username, 'selfreg');
+      assert.strictEqual(reg.json.user.role, 'user', '自助注册不能创建管理员');
+      assert.ok(regCookie.length > 10, '注册成功应直接签发登录 Cookie');
+      assert.strictEqual(regMe.res.status, 200);
+      assert.strictEqual(regMe.json.panel.user, 'selfreg');
+      assert.deepStrictEqual(regAccounts.json.accounts, [], '新注册用户一开始没有账号');
+    });
+
+    const regDup = await hit(u('/api/panel/register'), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'SELFREG', password: 'another-pw' }),
+    });
+    const regWeak = await hit(u('/api/panel/register'), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'weakreg', password: '123' }),
+    });
+    ok('自助注册：重名（不区分大小写）和弱密码被拒绝', () => {
+      assert.strictEqual(regDup.res.status, 400, regDup.text);
+      assert.ok(/已经存在/.test(regDup.json.error), regDup.text);
+      assert.strictEqual(regWeak.res.status, 400, regWeak.text);
+      assert.ok(/至少/.test(regWeak.json.error), regWeak.text);
+    });
+
     const badLogin = await hit(u('/api/panel/login'), {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ user: 'admin', password: 'wrong' }),
@@ -413,6 +451,33 @@ function stop(child) {
       assert.strictEqual(notifyForbidden.res.status, 403);
       assert.strictEqual(grantSelf.res.status, 403);
       assert.strictEqual(steal.res.status, 403);
+    });
+
+    const aliceRegToggle = await hit(u('/api/panel/registration'), {
+      method: 'POST', headers: { ...jh, cookie: aliceCookie },
+      body: JSON.stringify({ enabled: true }),
+    });
+    const regOff = await hit(u('/api/panel/registration'), {
+      method: 'POST', headers: { ...jh, cookie },
+      body: JSON.stringify({ enabled: false }),
+    });
+    const regOffState = await hit(u('/api/panel/registration'));
+    const regBlocked = await hit(u('/api/panel/register'), {
+      method: 'POST', headers: jh,
+      body: JSON.stringify({ username: 'blocked', password: 'blocked-pw' }),
+    });
+    const regOn = await hit(u('/api/panel/registration'), {
+      method: 'POST', headers: { ...jh, cookie },
+      body: JSON.stringify({ enabled: true }),
+    });
+    ok('注册开关：普通用户不能改；管理员关闭后新注册被拒绝，可重新开启', () => {
+      assert.strictEqual(aliceRegToggle.res.status, 403);
+      assert.strictEqual(regOff.res.status, 200, regOff.text);
+      assert.strictEqual(regOff.json.enabled, false);
+      assert.strictEqual(regOffState.json.enabled, false);
+      assert.strictEqual(regBlocked.res.status, 403, regBlocked.text);
+      assert.strictEqual(regOn.res.status, 200, regOn.text);
+      assert.strictEqual(regOn.json.enabled, true);
     });
 
     const stAlice = await hit(u('/api/status'), { headers: { cookie: aliceCookie } });

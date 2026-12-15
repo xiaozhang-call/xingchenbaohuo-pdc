@@ -47,6 +47,7 @@ function loadConfig() {
     points: { claim_time: '08:05', catchup_on_start: true, poll_minutes: 10 },
     power: { restart_plan: { enabled: false, mode: 'daily', time: '04:30', weekday: 0 } },
     notify: { enabled: false, cooldownMin: 30, channels: [] },
+    registration: { enabled: true }, // 自助注册：默认开放，管理员可在「用户管理」里关闭
     api_base: 'https://agent.teleai.com.cn/superCowork/sapi',
   };
   const fp = path.join(DATA_DIR, 'config.json');
@@ -139,6 +140,43 @@ function fail(res, msg, code = 400) {
 
 function isAdmin(user) { return !!user && user.role === 'admin'; }
 
+// 自助注册默认开启，管理员可在「用户管理」里关闭；面板没启用登录时没有注册的意义
+function registrationEnabled() {
+  return panelAuth.enabled && !!(config.registration && config.registration.enabled);
+}
+
+// 注册接口不要求登录，按来源 IP 限流，避免被拿来批量建号或拿密码哈希拖垮机器
+const REG_WINDOW_MS = 10 * 60 * 1000;
+const REG_LIMIT = 10;
+const registrationHits = new Map();
+function registrationAllowed(req) {
+  const ip = (req.socket && req.socket.remoteAddress) || 'unknown';
+  const now = Date.now();
+  const hits = (registrationHits.get(ip) || []).filter((t) => now - t < REG_WINDOW_MS);
+  if (hits.length >= REG_LIMIT) {
+    registrationHits.set(ip, hits);
+    return false;
+  }
+  hits.push(now);
+  registrationHits.set(ip, hits);
+  if (registrationHits.size > 500) {
+    for (const [key, times] of registrationHits) {
+      if (!times.length || now - times[times.length - 1] >= REG_WINDOW_MS) registrationHits.delete(key);
+    }
+  }
+  return true;
+}
+
+function persistConfig() {
+  try {
+    fs.writeFileSync(config._file, JSON.stringify({ ...config, _file: undefined }, null, 2));
+    return true;
+  } catch (e) {
+    log.error('System', `配置落盘失败: ${e.message}`);
+    return false;
+  }
+}
+
 function userView(u) {
   return Object.assign(Users.publicUser(u), {
     createdAt: u.createdAt || null,
@@ -191,6 +229,7 @@ function statusOf(c, user) {
 function panelInfo(user) {
   return {
     auth_enabled: panelAuth.enabled,
+    registration_enabled: registrationEnabled(),
     id: user ? user.id : null,
     user: user ? user.username : null,
     display_name: user ? user.displayName : null,
@@ -227,10 +266,34 @@ async function handle(req, res) {
   const url = new URL(req.url, 'http://x');
   const pathname = url.pathname;
 
-  if (req.method === 'GET' && (pathname === '/login' || pathname === '/login.html')) {
+  if (req.method === 'GET' && (pathname === '/login' || pathname === '/login.html'
+    || pathname === '/register' || pathname === '/register.html')) {
     res.writeHead(200, htmlHead());
     res.end(fs.readFileSync(path.join(ROOT, 'public', 'login.html')));
     return;
+  }
+
+  // 登录页 / 注册页查询是否开放注册（只暴露开关状态，不泄露用户信息）
+  if (req.method === 'GET' && pathname === '/api/panel/registration') {
+    return json(res, { ok: true, enabled: registrationEnabled() });
+  }
+
+  // 自助注册：只能创建普通用户，成功后直接签发登录 Cookie
+  if (req.method === 'POST' && pathname === '/api/panel/register') {
+    if (!panelAuth.enabled) return fail(res, '面板登录未启用，不需要注册');
+    if (!registrationEnabled()) return fail(res, '注册未开启，请联系管理员', 403);
+    if (!registrationAllowed(req)) return fail(res, '注册太频繁，请稍后再试', 429);
+    const b = await readJson(req);
+    let u;
+    try {
+      u = users.create({ username: b.username, password: b.password, role: 'user' });
+    } catch (e) {
+      return fail(res, e.message, e.status || 400);
+    }
+    users.touch(u.id);
+    res.setHeader('set-cookie', panelAuth.issueCookie(req, u));
+    log.info('PanelAuth', `自助注册成功：${u.username}（普通用户），会话 Cookie 已签发`);
+    return json(res, { ok: true, user: Users.publicUser(u) });
   }
 
   if (req.method === 'GET' && pathname === '/api/health') {
@@ -296,6 +359,21 @@ async function handle(req, res) {
     res.setHeader('set-cookie', panelAuth.issueCookie(req, users.get(me.id)));
     log.info('PanelAuth', `用户 ${me.username} 修改了自己的密码`);
     return json(res, { ok: true });
+  }
+
+  // 管理员开关自助注册
+  if (req.method === 'POST' && pathname === '/api/panel/registration') {
+    if (!isAdmin(req.user)) return fail(res, '只有管理员能修改注册开关', 403);
+    const b = await readJson(req);
+    if (typeof b.enabled !== 'boolean') return fail(res, 'enabled 必须是布尔值');
+    const prevRegistration = config.registration;
+    config.registration = Object.assign({}, config.registration, { enabled: b.enabled });
+    if (!persistConfig()) {
+      config.registration = prevRegistration;
+      return fail(res, '配置保存失败', 500);
+    }
+    log.info('PanelAuth', `管理员 ${req.user.username} ${b.enabled ? '开启' : '关闭'}了自助注册`);
+    return json(res, { ok: true, enabled: registrationEnabled() });
   }
 
   // ---------- 用户管理（只有管理员） ----------
@@ -643,6 +721,7 @@ server.listen(PORT, HOST, () => {
   if (panelAuth.enabled) {
     const admins = users.list().filter((u) => u.role === 'admin').map((u) => u.username);
     log.info('System', `面板登录保护已开启（${users.count()} 个用户，管理员：${admins.join('、') || '无'}）——每个用户只能管理自己的账号`);
+    log.info('System', `自助注册：${registrationEnabled() ? '已开启' : '已关闭'}（管理员可在用户管理里修改）`);
   }
   accounts.startAll().catch((e) => log.error('System', `账号启动异常: ${e.message}`));
 });

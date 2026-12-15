@@ -236,6 +236,10 @@ select{background:#0d1526;border:1px solid var(--line);color:var(--txt);border-r
           <button class="btn primary" id="us-add">创建</button>
         </div>
       </div>
+      <div class="planbox">
+        <label style="cursor:pointer"><input type="checkbox" id="reg-enabled" style="margin-right:5px"> 允许新用户自助注册</label>
+        <div class="sub" style="margin:4px 0 0">开启后登录页会出现注册入口，新用户只能是普通用户，只能管理自己的账号。关闭后立即停止新注册，已注册用户不受影响。</div>
+      </div>
       <div class="actions">
         <button class="btn" id="us-revoke">让所有人重新登录</button>
       </div>
@@ -1061,6 +1065,7 @@ async function boot() {
   renderAccountChannels(); // 状态先到时可能还没拿到渠道类型，这里补一次渲染
   if (isAdmin()) {
     loadUsers();
+    loadRegistration();
     loadGlobalNotify();
   }
 }
@@ -1091,6 +1096,31 @@ async function loadUsers() {
     renderAccounts();
   } catch { /* 静默，下一轮再试 */ }
 }
+
+async function loadRegistration() {
+  try {
+    const r = await fetch('/api/panel/registration');
+    if (!r.ok) return;
+    const j = await r.json();
+    $('reg-enabled').checked = !!j.enabled;
+  } catch { /* 静默 */ }
+}
+
+$('reg-enabled').onchange = async () => {
+  const el = $('reg-enabled');
+  const want = el.checked;
+  el.disabled = true;
+  try {
+    const r = await apiRaw('POST', '/api/panel/registration', { enabled: want });
+    if (!r.ok) throw new Error(r.error || '保存失败');
+    el.checked = !!r.enabled;
+    toast(el.checked ? '✅ 已开启自助注册' : '已关闭自助注册');
+  } catch (e) {
+    el.checked = !want;
+    toast('保存失败：' + e.message, false);
+  }
+  el.disabled = false;
+};
 
 function fillOwnerSelect() {
   const sel = $('acc-owner');
